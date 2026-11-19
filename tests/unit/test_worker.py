@@ -35,3 +35,38 @@ def test_server_takes_livekit_credentials_from_settings(monkeypatch):
         "APIk",
         "s",
     )
+
+
+def test_session_conn_options_use_configured_timeouts():
+    from agent.worker import build_conn_options
+
+    opts = build_conn_options(AgentSettings(stt_timeout_s=7, tts_timeout_s=15))
+    assert opts.stt_conn_options.timeout == 7
+    assert opts.tts_conn_options.timeout == 15
+
+
+async def test_plugins_are_closed_on_shutdown():
+    from agent.worker import close_on_shutdown
+
+    class FakeCtx:
+        def __init__(self):
+            self.callbacks = []
+
+        def add_shutdown_callback(self, cb):
+            self.callbacks.append(cb)
+
+    class FakePlugin:
+        closed = False
+
+        async def aclose(self):
+            self.closed = True
+
+    class FailingPlugin:
+        async def aclose(self):
+            raise RuntimeError("already closed")
+
+    ctx, a, b = FakeCtx(), FakePlugin(), FakePlugin()
+    close_on_shutdown(ctx, a, FailingPlugin(), b)
+    assert len(ctx.callbacks) == 1
+    await ctx.callbacks[0]()
+    assert a.closed and b.closed  # one failing plugin does not stop the others

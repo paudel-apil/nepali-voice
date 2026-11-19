@@ -19,6 +19,7 @@ __pycache__/
 # Secrets: real config lives in application.yml (template: application.example.yml)
 application.yml
 .env
+.env.*
 
 # Local IDE / tool config
 .idea/

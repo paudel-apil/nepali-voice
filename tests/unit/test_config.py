@@ -100,3 +100,37 @@ def test_example_file_has_placeholders_for_every_secret():
     # Secrets are placeholders (dropped as unset); only non-secret defaults remain.
     assert "groq_api_key" not in flat and "livekit_url" not in flat
     assert flat["groq_model"] == "llama-3.3-70b-versatile"
+
+
+def test_every_setting_is_documented_in_example_file():
+    """New settings must be added to application.example.yml too (see CLAUDE.md)."""
+    data = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
+    prefixes = {"livekit": "livekit_", "groq": "groq_"}
+    documented = {prefixes.get(sec, "") + key for sec, vals in data.items() for key in vals}
+    missing = (set(AgentSettings.model_fields) | set(Settings.model_fields)) - documented
+    assert not missing, f"settings missing from application.example.yml: {sorted(missing)}"
+
+
+@pytest.mark.parametrize(
+    "argv,expected",
+    [
+        ([], []),
+        (["--help"], []),
+        (["download-files"], []),
+        (["console"], ["groq_api_key"]),
+        (
+            ["dev"],
+            ["groq_api_key", "livekit_url", "livekit_api_key", "livekit_api_secret"],
+        ),
+        # LiveKit's own CLI flags satisfy the LiveKit requirements.
+        (
+            ["start", "--url", "wss://x", "--api-key=K", "--api-secret", "S"],
+            ["groq_api_key"],
+        ),
+        (["start", "--url", "wss://x"], ["groq_api_key", "livekit_api_key", "livekit_api_secret"]),
+    ],
+)
+def test_required_settings_per_command(argv, expected):
+    from agent.config import required_settings
+
+    assert required_settings(argv) == expected

@@ -3,8 +3,17 @@
 import asyncio
 import logging
 
-from livekit.agents import Agent, AgentServer, AgentSession, JobContext, JobProcess, stt
+from livekit.agents import (
+    Agent,
+    AgentServer,
+    AgentSession,
+    APIConnectOptions,
+    JobContext,
+    JobProcess,
+    stt,
+)
 from livekit.agents.types import NOT_GIVEN
+from livekit.agents.voice.agent_session import SessionConnectOptions
 from livekit.plugins import groq, silero
 
 from agent.config import AgentSettings, get_agent_settings
@@ -40,6 +49,23 @@ def build_server(settings: AgentSettings) -> AgentServer:
     )
 
 
+def build_conn_options(settings: AgentSettings) -> SessionConnectOptions:
+    # The plugins use these per-request timeouts; LiveKit's default (10 s) applies otherwise.
+    return SessionConnectOptions(
+        stt_conn_options=APIConnectOptions(timeout=settings.stt_timeout_s),
+        tts_conn_options=APIConnectOptions(timeout=settings.tts_timeout_s),
+    )
+
+
+def close_on_shutdown(ctx: JobContext, *plugins: NepaliSTT | NepaliTTS) -> None:
+    """AgentSession does not close the STT/TTS it was given; close their HTTP clients."""
+
+    async def _close() -> None:
+        await asyncio.gather(*(p.aclose() for p in plugins), return_exceptions=True)
+
+    ctx.add_shutdown_callback(_close)
+
+
 server = build_server(get_agent_settings())
 
 
@@ -47,25 +73,21 @@ server = build_server(get_agent_settings())
 async def entrypoint(ctx: JobContext) -> None:
     settings = get_agent_settings()
     vad = ctx.proc.userdata["vad"]
+    nepali_stt = NepaliSTT(base_url=settings.models_url, api_key=settings.models_api_key)
+    nepali_tts = NepaliTTS(
+        base_url=settings.models_url,
+        sample_rate=settings.tts_sr,
+        api_key=settings.models_api_key,
+    )
+    close_on_shutdown(ctx, nepali_stt, nepali_tts)
 
     session = AgentSession(
         vad=vad,
         # The ASR is non-streaming: VAD segments the audio and each utterance is sent whole.
-        stt=stt.StreamAdapter(
-            stt=NepaliSTT(
-                base_url=settings.models_url,
-                api_key=settings.models_api_key,
-                timeout_s=settings.stt_timeout_s,
-            ),
-            vad=vad,
-        ),
+        stt=stt.StreamAdapter(stt=nepali_stt, vad=vad),
         llm=build_llm(settings),
-        tts=NepaliTTS(
-            base_url=settings.models_url,
-            sample_rate=settings.tts_sr,
-            api_key=settings.models_api_key,
-            timeout_s=settings.tts_timeout_s,
-        ),
+        tts=nepali_tts,
+        conn_options=build_conn_options(settings),
         turn_handling={
             # LiveKit's turn-detector model has no Nepali support; end turns on VAD silence.
             "turn_detection": "vad",

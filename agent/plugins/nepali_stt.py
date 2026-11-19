@@ -34,14 +34,12 @@ class NepaliSTT(stt.STT):
         *,
         base_url: str,
         api_key: str | None = None,
-        timeout_s: float = 10.0,
         client: httpx.AsyncClient | None = None,
     ) -> None:
         super().__init__(capabilities=stt.STTCapabilities(streaming=False, interim_results=False))
         headers = {"X-API-Key": api_key} if api_key else {}
-        self._client = client or httpx.AsyncClient(
-            base_url=base_url.rstrip("/"), headers=headers, timeout=timeout_s
-        )
+        # Per-request timeouts come from LiveKit's conn_options (AgentSession conn_options).
+        self._client = client or httpx.AsyncClient(base_url=base_url.rstrip("/"), headers=headers)
 
     @property
     def model(self) -> str:

@@ -23,7 +23,6 @@ class NepaliTTS(tts.TTS):
         base_url: str,
         sample_rate: int,
         api_key: str | None = None,
-        timeout_s: float = 15.0,
         client: httpx.AsyncClient | None = None,
     ) -> None:
         super().__init__(
@@ -32,9 +31,8 @@ class NepaliTTS(tts.TTS):
             num_channels=1,
         )
         headers = {"X-API-Key": api_key} if api_key else {}
-        self._client = client or httpx.AsyncClient(
-            base_url=base_url.rstrip("/"), headers=headers, timeout=timeout_s
-        )
+        # Per-request timeouts come from LiveKit's conn_options (AgentSession conn_options).
+        self._client = client or httpx.AsyncClient(base_url=base_url.rstrip("/"), headers=headers)
 
     @property
     def model(self) -> str:
@@ -61,12 +59,25 @@ class NepaliChunkedStream(tts.ChunkedStream):
     async def _run(self, output_emitter: tts.AudioEmitter) -> None:
         tts_ = self._nepali_tts
         request_id = shortuuid()
+        output_emitter.initialize(
+            request_id=request_id,
+            sample_rate=tts_.sample_rate,
+            num_channels=1,
+            mime_type="audio/pcm",
+        )
+        # LiveKit treats a synthesis that yields no audio as an error and retries it, so text
+        # with nothing to say (an emoji, stray markdown) becomes a short silence instead.
+        if not has_speakable_text(self.input_text):
+            output_emitter.push(_silence(tts_.sample_rate))
+            output_emitter.flush()
+            return
+        pushed = 0
         try:
             async with tts_._client.stream(
                 "POST",
                 "/v1/tts/synthesize",
                 json={"text": self.input_text},
-                timeout=self._conn_options.timeout,
+                timeout=self._conn_options.timeout,  # from the session's tts_conn_options
             ) as resp:
                 if resp.status_code != 200:
                     body = (await resp.aread()).decode(errors="replace")
@@ -85,16 +96,22 @@ class NepaliChunkedStream(tts.ChunkedStream):
                         request_id=request_id,
                         retryable=False,
                     )
-                output_emitter.initialize(
-                    request_id=request_id,
-                    sample_rate=tts_.sample_rate,
-                    num_channels=1,
-                    mime_type="audio/pcm",
-                )
                 async for chunk in resp.aiter_bytes():
+                    pushed += len(chunk)
                     output_emitter.push(chunk)
-                output_emitter.flush()
         except httpx.TimeoutException as e:
             raise APITimeoutError() from e
         except httpx.HTTPError as e:
             raise APIConnectionError(f"TTS server unreachable: {e}") from e
+        if pushed == 0:  # the server found nothing speakable after its own sanitizing
+            output_emitter.push(_silence(tts_.sample_rate))
+        output_emitter.flush()
+
+
+def has_speakable_text(text: str) -> bool:
+    """True if the text contains any letter or digit (Devanagari consonants/vowels included)."""
+    return any(ch.isalnum() for ch in text)
+
+
+def _silence(sample_rate: int, seconds: float = 0.05) -> bytes:
+    return b"\x00\x00" * int(sample_rate * seconds)

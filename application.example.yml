@@ -1,7 +1,7 @@
 # Nepali voice agent configuration.
 #
 # Copy this file to application.yml (git-ignored) and replace every YOUR_... value.
-# Values still starting with YOUR_ are treated as "not set".
+# Values still starting with YOUR_, and empty values, are treated as "not set" (default used).
 # Any key can also be overridden by an environment variable with the same upper-case name,
 # e.g. GROQ_API_KEY, LIVEKIT_URL, DEVICE, TTS_SPEAKER_ID. Another file can be used with
 # APP_CONFIG=/path/to/application.yml.
@@ -24,11 +24,13 @@ groq:
   model: llama-3.3-70b-versatile
   temperature: 0.6
   max_completion_tokens: 300            # spoken replies are short
-  # reasoning_effort: low               # only for reasoning models (gpt-oss, qwen3)
+  reasoning_effort:                     # only for reasoning models (gpt-oss, qwen3): low | medium | high
 
 # --- Agent worker -----------------------------------------------------------------------
 agent:
   models_url: http://localhost:9000     # where the model server runs
+  stt_timeout_s: 10                     # per ASR request
+  tts_timeout_s: 15                     # per TTS request (one sentence)
   min_endpointing_delay: 0.6            # seconds of silence before the caller's turn ends
   max_endpointing_delay: 3.0
   max_call_duration_s: 900              # hard cap per call
@@ -36,17 +38,28 @@ agent:
 # --- Model server (GPU) -----------------------------------------------------------------
 model_server:
   device: cuda                          # cuda or cpu
+  load_models: true                     # false starts the API without models (tests only)
+  log_level: INFO
+  # ASR (paths are relative to the project root)
   asr_model_path: asr/indicconformer_ne_full_ft.nemo
+  asr_language: ne
   asr_decoder: rnnt                     # rnnt (more accurate) or ctc (faster)
+  asr_sample_rate: 16000                # the ASR model's rate; do not change
+  asr_min_audio_seconds: 0.15           # shorter clips return "" without running the model
+  asr_max_audio_seconds: 60             # longer uploads are rejected (413)
+  # TTS
   tts_ckpt_path: tts/last.ckpt
   tts_vocoder_path: tts/hifigan_univ_v1
   tts_speaker_id: 0                     # the TTS checkpoint has two voices: 0 or 1
   tts_n_timesteps: 10                   # fewer = faster, lower quality
+  tts_temperature: 0.667                # sampling noise; lower = flatter, more stable
   tts_length_scale: 1.0                 # >1 slower speech, <1 faster
+  tts_denoiser_strength: 0.00025
+  tts_max_chars: 600                    # longer text is rejected; the agent sends one sentence
 
 # --- Shared by both processes -----------------------------------------------------------
 shared:
   tts_sr: 22050                         # must match the TTS checkpoint; do not change
   # Optional shared secret between agent and model server (sent as X-API-Key).
   # Set it when the model server is reachable from other machines.
-  # models_api_key: YOUR_MODELS_API_KEY
+  models_api_key:

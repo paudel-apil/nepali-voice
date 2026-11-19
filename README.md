@@ -291,7 +291,7 @@ Leave this terminal running. In a second terminal, check it:
 curl http://localhost:9000/v1/health
 # {"status":"ready","tts_sr":22050}
 
-scripts/smoke_tts.sh "नमस्ते, तपाईंलाई कस्तो छ?"
+scripts/smoke_tts.sh "नमस्ते, तपाईंलाई कस्तो छ?"   # uses agent.models_url and shared.models_api_key from application.yml
 # synthesized ... bytes @ 22050 Hz
 # ASR round trip: {"text":"नमस्ते तपाईलाई कस्तो छ"}
 # (and plays the audio if ffmpeg is installed)
@@ -391,14 +391,14 @@ docker compose -f docker/docker-compose.yml up --build
 
 ## Configuration reference
 
-Everything is configured in **`application.yml`** (template: `application.example.yml`). Each process reads only its own sections:
+Everything is configured in **`application.yml`**. The template, `application.example.yml`, lists every key with a comment; a test keeps the two in sync. Each process reads only its own sections:
 
 | Section | Read by | Keys |
 |---|---|---|
 | `livekit` | agent | `url`, `api_key`, `api_secret`. LiveKit project credentials; not needed for `console`. |
 | `groq` | agent | `api_key`; `model` (default `llama-3.3-70b-versatile`); `temperature` (0.6); `max_completion_tokens` (300); `reasoning_effort` (only for reasoning models, e.g. `low`). |
-| `agent` | agent | `models_url` (default `http://localhost:9000`); `min_endpointing_delay` / `max_endpointing_delay` (0.6 / 3.0 s of silence before a turn ends); `max_call_duration_s` (900); `stt_timeout_s`, `tts_timeout_s`. |
-| `model_server` | server | `device` (`cuda`/`cpu`); `asr_model_path`, `tts_ckpt_path`, `tts_vocoder_path` (relative to the project root); `asr_decoder` (`rnnt` more accurate, `ctc` faster); `tts_speaker_id` (0 or 1); `tts_n_timesteps` (10), `tts_temperature` (0.667), `tts_length_scale` (1.0, >1 slower speech); `log_level`. |
+| `agent` | agent | `models_url` (default `http://localhost:9000`); `min_endpointing_delay` / `max_endpointing_delay` (0.6 / 3.0 s of silence before a turn ends); `max_call_duration_s` (900); `stt_timeout_s` / `tts_timeout_s` (10 / 15 s per request). |
+| `model_server` | server | `device` (`cuda`/`cpu`); `asr_model_path`, `tts_ckpt_path`, `tts_vocoder_path` (relative to the project root); `asr_decoder` (`rnnt` more accurate, `ctc` faster); `tts_speaker_id` (0 or 1); `tts_n_timesteps` (10), `tts_temperature` (0.667), `tts_length_scale` (1.0, >1 slower speech); `asr_min_audio_seconds` / `asr_max_audio_seconds` (0.15 / 60); `tts_max_chars` (600); `log_level`. |
 | `shared` | both | `tts_sr` (**22050**, must match the TTS checkpoint; the server refuses to start otherwise, and the agent rejects audio with a different `X-Sample-Rate`); `models_api_key` (optional; when set, the server requires it as `X-API-Key` and the agent sends it). |
 
 Groq models on the free tier that work with this agent:
@@ -422,7 +422,8 @@ The free tier is rate limited (requests and tokens per minute and per day; see [
 ### `POST /v1/asr/transcribe?sr=<sample_rate>`
 
 - **Body:** raw little-endian 16-bit mono PCM (`application/octet-stream`).
-- **`sr`:** sample rate of the body (e.g. 16000, 22050, 48000). The server resamples to 16 kHz.
+- **`sr`:** sample rate of the body. One of 8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000; anything else is rejected with 400. The server resamples to 16 kHz.
+- **Size limit:** at most `asr_max_audio_seconds` (default 60 s) of audio; larger bodies are rejected with 413 as soon as the limit is passed.
 - **Response:** `{"text": "<Nepali transcript>"}`. Clips shorter than 0.15 s return `""`.
 
 ### `POST /v1/tts/synthesize`
@@ -434,7 +435,7 @@ The free tier is rate limited (requests and tokens per minute and per day; see [
 
 Returns `200 {"status": "ready"}` once both models are loaded and warmed up, and `503 {"status": "loading"}` before that.
 
-Errors are JSON: `{"error": "bad_audio" | "bad_text" | "model_not_ready", "detail": "..."}`.
+Errors are JSON: `{"error": "bad_audio" | "bad_text" | "payload_too_large" | "model_not_ready", "detail": "..."}`.
 
 ## Testing
 
@@ -518,6 +519,8 @@ The worker opens an outbound connection to LiveKit, so it needs no public IP or 
 | Agent joins but never speaks | Check `groq.api_key`, the worker logs (a Groq `429` means you hit the free-tier rate limit), and `scripts/smoke_tts.sh`. |
 | `TTS server returns … Hz but agent TTS_SR=…` | `TTS_SR` differs between agent and server. |
 | ASR returns empty text | Audio shorter than 0.15 s, or the wrong `sr` query param. |
+| ASR returns 400 `unsupported sample rate` | Send audio at a standard rate (8–48 kHz list in the API contract). |
+| TTS errors after ~10 s on long sentences | Raise `agent.tts_timeout_s` (default 15 s). |
 | Agent cuts the caller off | Increase `MIN_ENDPOINTING_DELAY`. |
 | Echo or the agent hears itself (console mode) | Use headphones. |
 | Call does not reach the agent | Check the dispatch rule is attached to the number, the worker is running in `dev`/`start`, and `LIVEKIT_URL` matches the project. |

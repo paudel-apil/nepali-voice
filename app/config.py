@@ -30,6 +30,8 @@ class Settings(BaseSettings):
     asr_sample_rate: int = 16000
     # Shorter clips than this are treated as silence and return "".
     asr_min_audio_seconds: float = 0.15
+    # Longer uploads are rejected with 413 (one VAD utterance is normally a few seconds).
+    asr_max_audio_seconds: float = 60.0
 
     # TTS: Matcha-TTS acoustic model + HiFi-GAN vocoder.
     tts_ckpt_path: Path = PROJECT_ROOT / "tts" / "last.ckpt"
