@@ -1,0 +1,31 @@
+# Model weights (too large for git; see README "Model files")
+asr/*.nemo
+tts/*.ckpt
+tts/*.pt
+tts/generator_*
+tts/hifigan_*
+
+# Third-party repos cloned locally for inference (Matcha-TTS, AI4Bharat NeMo)
+vendor/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Local IDE / tool config
+.idea/
+.claude/settings.local.json
+.mcp.json
+
+# Audio artifacts from smoke tests
+*.pcm
+*.wav
