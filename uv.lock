@@ -155,25 +155,6 @@ wheels = [
 ]
 
 [[package]]
-name = "anthropic"
-version = "1.17.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "anyio" },
-    { name = "docstring-parser" },
-    { name = "httpx2" },
-    { name = "jiter" },
-    { name = "opentelemetry-api" },
-    { name = "pydantic" },
-    { name = "sniffio" },
-    { name = "typing-extensions" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/4e/66/4ec271f7607460005276bb09b0d1c749a9ed0cead35a488a8676f15ed6d5/anthropic-1.17.0.tar.gz", hash = "sha256:dcf77a74dde89a9fd12405fca798b012725a107f7c9488454234a74e275c2163", size = 1756371, upload-time = "2026-10-20T22:13:35.117Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/98/9d/b4d4e46ec05bf19bcfd46c1417337e7cf42b9ecb95c3c63f295e2e9fee4b/anthropic-1.17.0-py3-none-any.whl", hash = "sha256:ccb98b85e1a14f81cf1e2ba348393f341f342bad9e07e014f96c9b69f853aaa7", size = 2094718, upload-time = "2026-10-20T22:13:32.585Z" },
-]
-
-[[package]]
 name = "antlr4-python3-runtime"
 version = "4.9.3"
 source = { registry = "https://pypi.org/simple" }
@@ -1988,8 +1969,17 @@ wheels = [
 ]
 
 [package.optional-dependencies]
-anthropic = [
-    { name = "livekit-plugins-anthropic" },
+codecs = [
+    { name = "numpy" },
+]
+groq = [
+    { name = "livekit-plugins-groq" },
+]
+images = [
+    { name = "pillow" },
+]
+openai = [
+    { name = "livekit-plugins-openai" },
 ]
 silero = [
     { name = "livekit-plugins-silero" },
@@ -2038,17 +2028,32 @@ wheels = [
 ]
 
 [[package]]
-name = "livekit-plugins-anthropic"
+name = "livekit-plugins-groq"
 version = "1.8.13"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "anthropic" },
+    { name = "aiohttp" },
     { name = "httpx2" },
-    { name = "livekit-agents" },
+    { name = "livekit" },
+    { name = "livekit-agents", extra = ["codecs", "openai"] },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/91/eb/276785576b3138803a84eab2a87164b27be249e890d2a0014d93be893416/livekit_plugins_anthropic-1.8.13.tar.gz", hash = "sha256:f659f87e6dc30d504542332c59345169f1763dbce6f14e868c37bfa75d6d1a1d", size = 9874, upload-time = "2026-11-18T21:38:23.376Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/86/e3/617f73607d91b8dd205211a0b2388e4fa00c2246cff7c31ae1fb23514560/livekit_plugins_groq-1.8.13.tar.gz", hash = "sha256:44ad3eb02b76162d693096805ea36072187039aac202e239abedd8714508c55e", size = 6159, upload-time = "2026-11-18T21:39:25.852Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a6/23/dbfadad7fc82291b2a1932a8140878c72e4f9b1724c247f361784ce7968f/livekit_plugins_anthropic-1.8.13-py3-none-any.whl", hash = "sha256:e9fb3bc8c6fc342bdd0751770d71c574a04b5b615f345b3b26335c7f4863d1a3", size = 11677, upload-time = "2026-11-18T21:38:22.151Z" },
+    { url = "https://files.pythonhosted.org/packages/95/48/c6119df69c97553761469ffb9bcc8257c3eb363ae005492f3aac14384106/livekit_plugins_groq-1.8.13-py3-none-any.whl", hash = "sha256:91e79e81d71c0c1051033cfb786673514fe77c97830bc30e5d0537efb7310ab3", size = 7342, upload-time = "2026-11-18T21:39:24.789Z" },
+]
+
+[[package]]
+name = "livekit-plugins-openai"
+version = "1.8.13"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "httpx2" },
+    { name = "livekit-agents", extra = ["codecs", "images"] },
+    { name = "openai" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/44/cb/d7722c08d6d837e69eac6d21f2084480f7c6de32335db186da214414892b/livekit_plugins_openai-1.8.13.tar.gz", hash = "sha256:e302bc030412812fbb4b7285996dc3ff893b1405674b420dce1bb2c1905c4ca8", size = 41007, upload-time = "2026-11-18T21:40:17.354Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/bf/b9/54dd399f145a4cf567f04eec527a2462940d7b4e1fe427772a0909adea1f/livekit_plugins_openai-1.8.13-py3-none-any.whl", hash = "sha256:81e803a4ca189d3a575c95a1c684a163c4c53a2d6915c68bcf8aeac3eccdf58e", size = 48637, upload-time = "2026-11-18T21:40:15.833Z" },
 ]
 
 [[package]]
@@ -2899,13 +2904,12 @@ source = { virtual = "." }
 dependencies = [
     { name = "httpx" },
     { name = "numpy" },
-    { name = "pydantic-settings" },
-    { name = "python-dotenv" },
+    { name = "pydantic-settings", extra = ["yaml"] },
 ]
 
 [package.optional-dependencies]
 agent = [
-    { name = "livekit-agents", extra = ["anthropic", "silero"] },
+    { name = "livekit-agents", extra = ["groq", "silero"] },
 ]
 models = [
     { name = "diffusers" },
@@ -2936,13 +2940,12 @@ requires-dist = [
     { name = "fastapi", marker = "extra == 'models'", specifier = ">=0.115" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "ipython", marker = "extra == 'models'" },
-    { name = "livekit-agents", extras = ["anthropic", "silero"], marker = "extra == 'agent'", specifier = ">=1.2,<2" },
+    { name = "livekit-agents", extras = ["groq", "silero"], marker = "extra == 'agent'", specifier = ">=1.2,<2" },
     { name = "matcha-tts", marker = "extra == 'models'", editable = "vendor/Matcha-TTS" },
     { name = "nemo-toolkit", extras = ["asr"], marker = "extra == 'models'", editable = "vendor/NeMo" },
     { name = "numpy", specifier = ">=1.26,<2" },
     { name = "phonemizer", marker = "extra == 'models'", specifier = ">=3.2" },
-    { name = "pydantic-settings", specifier = ">=2.4" },
-    { name = "python-dotenv", specifier = ">=1.0" },
+    { name = "pydantic-settings", extras = ["yaml"], specifier = ">=2.7" },
     { name = "scipy", marker = "extra == 'models'", specifier = ">=1.11" },
     { name = "soundfile", marker = "extra == 'models'", specifier = ">=0.12" },
     { name = "torch", marker = "extra == 'models'", specifier = ">=2.7", index = "https://download.pytorch.org/whl/cu128" },
@@ -3863,6 +3866,11 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/59/28/227c843eedd29bd78e132e5aafa420d83154b10465c312f9c21ff2eaf77d/pydantic_settings-2.16.3.tar.gz", hash = "sha256:10e36f616623ebb586c05ca3d3cd22927146869db413d4f14c20c514442a1337", size = 311716, upload-time = "2026-11-13T11:18:30.102Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/4c/26/3e68379ca313b6aa58e11fbd8b28d5c6f1b9f4428d70222ba021a76797ec/pydantic_settings-2.16.3-py3-none-any.whl", hash = "sha256:d1db16a2d34006323a1b42c0640898da58adfbad7ec30baaa9e2b18aafc08999", size = 82679, upload-time = "2026-11-13T11:18:28.73Z" },
+]
+
+[package.optional-dependencies]
+yaml = [
+    { name = "pyyaml" },
 ]
 
 [[package]]

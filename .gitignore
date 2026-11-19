@@ -16,10 +16,9 @@ __pycache__/
 .ruff_cache/
 *.egg-info/
 
-# Secrets
+# Secrets: real config lives in application.yml (template: application.example.yml)
+application.yml
 .env
-.env.*
-!.env.example
 
 # Local IDE / tool config
 .idea/

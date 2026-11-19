@@ -1,0 +1,52 @@
+# Nepali voice agent configuration.
+#
+# Copy this file to application.yml (git-ignored) and replace every YOUR_... value.
+# Values still starting with YOUR_ are treated as "not set".
+# Any key can also be overridden by an environment variable with the same upper-case name,
+# e.g. GROQ_API_KEY, LIVEKIT_URL, DEVICE, TTS_SPEAKER_ID. Another file can be used with
+# APP_CONFIG=/path/to/application.yml.
+
+# --- LiveKit (agent worker) -------------------------------------------------------------
+# From https://cloud.livekit.io -> your project -> Settings -> API keys.
+# Needed for `dev` / `start` (browser and phone). Not needed for `console`.
+livekit:
+  url: YOUR_LIVEKIT_URL                 # e.g. wss://my-project-abc123.livekit.cloud
+  api_key: YOUR_LIVEKIT_API_KEY         # starts with "API"
+  api_secret: YOUR_LIVEKIT_API_SECRET
+
+# --- Groq LLM (agent worker) ------------------------------------------------------------
+# Free API key from https://console.groq.com/keys (free tier is rate limited).
+groq:
+  api_key: YOUR_GROQ_API_KEY            # starts with "gsk_"
+  # Fast, non-reasoning model; good for low-latency voice. Other free-tier options:
+  #   openai/gpt-oss-120b (stronger, reasoning; set reasoning_effort: low),
+  #   moonshotai/kimi-k2-instruct-0905, qwen/qwen3-32b, llama-3.1-8b-instant (fastest).
+  model: llama-3.3-70b-versatile
+  temperature: 0.6
+  max_completion_tokens: 300            # spoken replies are short
+  # reasoning_effort: low               # only for reasoning models (gpt-oss, qwen3)
+
+# --- Agent worker -----------------------------------------------------------------------
+agent:
+  models_url: http://localhost:9000     # where the model server runs
+  min_endpointing_delay: 0.6            # seconds of silence before the caller's turn ends
+  max_endpointing_delay: 3.0
+  max_call_duration_s: 900              # hard cap per call
+
+# --- Model server (GPU) -----------------------------------------------------------------
+model_server:
+  device: cuda                          # cuda or cpu
+  asr_model_path: asr/indicconformer_ne_full_ft.nemo
+  asr_decoder: rnnt                     # rnnt (more accurate) or ctc (faster)
+  tts_ckpt_path: tts/last.ckpt
+  tts_vocoder_path: tts/hifigan_univ_v1
+  tts_speaker_id: 0                     # the TTS checkpoint has two voices: 0 or 1
+  tts_n_timesteps: 10                   # fewer = faster, lower quality
+  tts_length_scale: 1.0                 # >1 slower speech, <1 faster
+
+# --- Shared by both processes -----------------------------------------------------------
+shared:
+  tts_sr: 22050                         # must match the TTS checkpoint; do not change
+  # Optional shared secret between agent and model server (sent as X-API-Key).
+  # Set it when the model server is reachable from other machines.
+  # models_api_key: YOUR_MODELS_API_KEY

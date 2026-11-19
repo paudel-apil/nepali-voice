@@ -1,19 +1,17 @@
-"""LiveKit agent worker: Silero VAD -> Nepali ASR -> Claude -> Nepali TTS."""
+"""LiveKit agent worker: Silero VAD -> Nepali ASR -> Groq LLM -> Nepali TTS."""
 
 import asyncio
 import logging
 
-from dotenv import load_dotenv
 from livekit.agents import Agent, AgentServer, AgentSession, JobContext, JobProcess, stt
-from livekit.plugins import silero
+from livekit.agents.types import NOT_GIVEN
+from livekit.plugins import groq, silero
 
-from agent.config import PROJECT_ROOT, get_agent_settings
-from agent.plugins.claude_llm import VoiceClaudeLLM
+from agent.config import AgentSettings, get_agent_settings
 from agent.plugins.nepali_stt import NepaliSTT
 from agent.plugins.nepali_tts import NepaliTTS
 from agent.prompts import GREETING_INSTRUCTIONS, INSTRUCTIONS
 
-load_dotenv(PROJECT_ROOT / ".env.local")
 logger = logging.getLogger("nepali-agent")
 
 
@@ -22,7 +20,27 @@ def prewarm(proc: JobProcess) -> None:
     proc.userdata["vad"] = silero.VAD.load()
 
 
-server = AgentServer(setup_fnc=prewarm)
+def build_llm(settings: AgentSettings) -> groq.LLM:
+    return groq.LLM(
+        model=settings.groq_model,
+        api_key=settings.groq_api_key,
+        temperature=settings.groq_temperature,
+        max_completion_tokens=settings.groq_max_completion_tokens,
+        reasoning_effort=settings.groq_reasoning_effort or NOT_GIVEN,
+    )
+
+
+def build_server(settings: AgentSettings) -> AgentServer:
+    # LiveKit credentials come from application.yml (CLI flags / LIVEKIT_* env vars still win).
+    return AgentServer(
+        setup_fnc=prewarm,
+        ws_url=settings.livekit_url,
+        api_key=settings.livekit_api_key,
+        api_secret=settings.livekit_api_secret,
+    )
+
+
+server = build_server(get_agent_settings())
 
 
 @server.rtc_session()
@@ -41,11 +59,7 @@ async def entrypoint(ctx: JobContext) -> None:
             ),
             vad=vad,
         ),
-        llm=VoiceClaudeLLM(
-            model=settings.llm_model,
-            effort=settings.llm_effort,
-            max_tokens=settings.llm_max_tokens,
-        ),
+        llm=build_llm(settings),
         tts=NepaliTTS(
             base_url=settings.models_url,
             sample_rate=settings.tts_sr,
@@ -74,10 +88,10 @@ async def entrypoint(ctx: JobContext) -> None:
         ctx.shutdown(reason="max call duration")
 
     limit_task = asyncio.create_task(_hang_up_after_limit())
-    ctx.add_shutdown_callback(lambda: _cancel(limit_task))
+
+    async def _cancel_limit() -> None:
+        limit_task.cancel()
+
+    ctx.add_shutdown_callback(_cancel_limit)
 
     await session.generate_reply(instructions=GREETING_INSTRUCTIONS)
-
-
-async def _cancel(task: asyncio.Task) -> None:
-    task.cancel()

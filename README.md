@@ -2,7 +2,7 @@
 
 Call a phone number and have a natural spoken conversation in Nepali with an LLM.
 
-This project connects a custom Nepali ASR model and a custom Nepali TTS model to Claude through [LiveKit Agents](https://docs.livekit.io/agents/), and exposes the result over a LiveKit phone number (SIP), a browser, or your local microphone.
+This project connects a custom Nepali ASR model and a custom Nepali TTS model to an LLM served by [Groq](https://groq.com) (free tier) through [LiveKit Agents](https://docs.livekit.io/agents/), and exposes the result over a LiveKit phone number (SIP), a browser, or your local microphone.
 
 ```
  Caller's phone
@@ -15,7 +15,7 @@ This project connects a custom Nepali ASR model and a custom Nepali TTS model to
                                    ┌──────────────────────────────────────┐
    caller audio ─────────────────► │ Silero VAD                           │
                                    │   └► NepaliSTT ──HTTP──► /v1/asr/... │
-                                   │ Claude (Anthropic, streaming)        │
+                                   │ Groq LLM (Llama 3.3 70B, streaming)  │
    caller hears ◄───────────────── │ NepaliTTS ──HTTP──► /v1/tts/...      │
                                    └──────────────────────────────────────┘
                                                      │
@@ -62,7 +62,7 @@ This project connects a custom Nepali ASR model and a custom Nepali TTS model to
 1. **Call arrives.** The caller dials the LiveKit number. A dispatch rule places the call in a new room and the agent worker joins it automatically.
 2. **Voice activity detection.** Silero VAD finds where the caller starts and stops speaking.
 3. **ASR.** `NepaliSTT` (`agent/plugins/nepali_stt.py`) wraps the ASR as a LiveKit STT plugin. It is non-streaming, so it is wrapped in `stt.StreamAdapter`, which uses the VAD to cut audio into utterances and sends each one to `POST /v1/asr/transcribe`.
-4. **LLM.** The transcript goes to Claude with a spoken-style system prompt (`agent/prompts.py`). Tokens stream back.
+4. **LLM.** The transcript goes to a Groq-hosted LLM (`llama-3.3-70b-versatile` by default) with a spoken-style system prompt (`agent/prompts.py`). Tokens stream back.
 5. **TTS.** `NepaliTTS` (`agent/plugins/nepali_tts.py`) wraps the TTS as a LiveKit TTS plugin. LiveKit splits the streaming LLM text into sentences and calls `POST /v1/tts/synthesize` for each one, then plays the audio into the room.
 6. **Interruptions.** If the caller speaks while the agent is talking, LiveKit cancels the current speech and listens.
 
@@ -97,15 +97,19 @@ How the order was recovered, since the checkpoint doesn't store the table:
 .
 ├── app/                    # Model server (FastAPI, GPU)
 │   ├── main.py             #   app factory; lifespan loads + warms up both models
-│   ├── config.py           #   pydantic-settings (env / .env.local)
+│   ├── config.py           #   settings from application.yml (model_server + shared)
 │   ├── dependencies.py     #   service providers, optional X-API-Key check
 │   ├── api/v1/             #   /v1/asr/transcribe, /v1/tts/synthesize, /v1/health
 │   ├── services/           #   PCM/resampling, speech-safe text, ASR/TTS orchestration
 │   └── ml/                 #   NeMo + Matcha wrappers and the load-once registry
 ├── agent/                  # LiveKit agent worker (CPU, no torch)
-│   ├── worker.py           #   AgentSession: VAD, STT, Claude, TTS, turn handling, call limit
+│   ├── config.py           #   settings from application.yml (livekit, groq, agent, shared)
+│   ├── worker.py           #   AgentSession: VAD, STT, Groq LLM, TTS, turn handling, call limit
 │   ├── prompts.py          #   system prompt (persona, spoken style) and greeting
-│   └── plugins/            #   NepaliSTT, NepaliTTS, Claude LLM with fixed effort
+│   └── plugins/            #   NepaliSTT, NepaliTTS
+├── common/yaml_config.py   # loads application.yml for both processes
+├── application.example.yml # config template (committed)
+├── application.yml         # your config + secrets (git-ignored)
 ├── patches/matcha-nepali.patch
 ├── scripts/                # setup_vendor.sh, smoke_tts.sh
 ├── tests/{unit,integration}/
@@ -120,9 +124,9 @@ How the order was recovered, since the checkpoint doesn't store the table:
 When everything is running there are **three pieces**:
 
 1. **The model server** (`app/`). It holds the ASR and TTS models on the GPU and answers HTTP requests on port 9000.
-2. **The agent worker** (`python -m agent ...`). It listens to the caller, sends audio to the model server, asks Claude what to say, and plays the reply.
+2. **The agent worker** (`python -m agent ...`). It listens to the caller, sends audio to the model server, asks the LLM on Groq what to say, and plays the reply.
 3. **A way to talk to it**, from easiest to hardest:
-   - your own **mic and speakers** (`console` mode; needs only an Anthropic key),
+   - your own **mic and speakers** (`console` mode; needs only a free Groq key),
    - a **browser** (LiveKit Agents Playground),
    - a real **phone number**.
 
@@ -236,30 +240,34 @@ uv run python -c "import torch; print(torch.__version__, torch.cuda.is_available
 # 2.11.0+cu128 True NVIDIA GeForce RTX 5060 Ti
 ```
 
-### Step 8: Get API keys and create `.env.local`
+### Step 8: Get API keys and fill in `application.yml`
 
-| Key | Where to get it | Needed for |
+All configuration and secrets live in one YAML file, **`application.yml`**, in the project root. Both the model server and the agent read it. It is git-ignored, so never commit it. The committed **`application.example.yml`** is the template.
+
+| Key in `application.yml` | Where to get it | Needed for |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | [Claude Console](https://platform.claude.com/) → API keys | Every mode (the agent's brain) |
-| `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | [LiveKit Cloud](https://cloud.livekit.io): create a project, then **Settings → API keys**. The URL looks like `wss://<project>.livekit.cloud`. | Browser and phone (`dev`/`start`). Not needed for `console`. |
+| `groq.api_key` | [Groq Console](https://console.groq.com/keys) → **Create API Key** (free; starts with `gsk_`) | Every mode (the agent's brain) |
+| `livekit.url`, `livekit.api_key`, `livekit.api_secret` | [LiveKit Cloud](https://cloud.livekit.io): create a project, then **Settings → API keys**. The URL looks like `wss://<project>.livekit.cloud`. | Browser and phone (`dev`/`start`). Not needed for `console`. |
 
 ```bash
-cp .env.example .env.local
-nano .env.local        # or any editor: fill in the keys
+cp application.example.yml application.yml    # skip if application.yml already exists
+nano application.yml                           # or any editor
 ```
 
-A minimal `.env.local`:
+Replace every `YOUR_...` value with your real one. A value that still starts with `YOUR_` counts as "not set". The parts you must edit:
 
-```ini
-ANTHROPIC_API_KEY=sk-ant-...
-LIVEKIT_URL=wss://your-project.livekit.cloud
-LIVEKIT_API_KEY=API...
-LIVEKIT_API_SECRET=...
-MODELS_URL=http://localhost:9000
-TTS_SR=22050
+```yaml
+livekit:
+  url: wss://my-project-abc123.livekit.cloud
+  api_key: APIxxxxxxxxxxxx
+  api_secret: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+
+groq:
+  api_key: gsk_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+  model: llama-3.3-70b-versatile
 ```
 
-Both the model server and the agent read `.env.local` automatically. It is git-ignored; never commit it. Every other setting is optional; see [Configuration reference](#configuration-reference).
+Everything else already has working defaults; see [Configuration reference](#configuration-reference). If a required key is missing, the agent stops at startup and names it, for example `error: missing groq.api_key in .../application.yml`.
 
 ### Step 9: Start the model server (terminal 1)
 
@@ -308,13 +316,13 @@ uv run python -m agent console
 
 - **Use headphones**; otherwise the agent hears itself through your speakers.
 - The agent greets you in Nepali. Speak Nepali, pause, and it answers. You can interrupt it while it talks.
-- This mode needs only `ANTHROPIC_API_KEY`. No LiveKit server or account is used.
+- This mode needs only `groq.api_key`. No LiveKit server or account is used.
 - Stop with `Ctrl+C`.
 - livekit-agents 1.8 prints a notice that `console` is deprecated in favour of the LiveKit CLI's `lk agent console` ([setup](https://docs.livekit.io/reference/developer-tools/livekit-cli/#setup)). The built-in command still works.
 
 ### Step 12: Talk to it from a browser
 
-1. Make sure `LIVEKIT_URL`, `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` are in `.env.local`.
+1. Make sure `livekit.url`, `livekit.api_key` and `livekit.api_secret` are filled in in `application.yml`.
 2. In terminal 2, start the worker in development mode (it auto-reloads when you edit code):
    ```bash
    uv run python -m agent dev
@@ -351,51 +359,63 @@ Run both under a process manager (systemd, or the Docker setup below) so they re
 
 The worker is light (CPU only), so it can run anywhere. The model server needs the GPU.
 
-1. On the GPU machine, bind to the network and require a key:
+1. On the GPU machine, set a shared secret in `application.yml` and bind to the network:
+   ```yaml
+   shared:
+     models_api_key: some-long-random-string
+   ```
    ```bash
-   MODELS_API_KEY=some-long-random-string uv run uvicorn app.main:app --host 0.0.0.0 --port 9000
+   uv run uvicorn app.main:app --host 0.0.0.0 --port 9000
    ```
    Only allow port 9000 from the agent machine (firewall or private network), and put TLS in front if it crosses the internet.
 2. On the agent machine you only need the agent dependencies, not `vendor/` or the GPU:
    ```bash
    uv sync --frozen --extra agent
    ```
-   Set `MODELS_URL=http://<gpu-machine>:9000` and the same `MODELS_API_KEY` in its `.env.local`, then run `uv run python -m agent start`.
+   In its `application.yml`, set `agent.models_url: http://<gpu-machine>:9000` and the same `shared.models_api_key`, then run `uv run python -m agent start`.
 
 ### Running with Docker
 
 Two images: `docker/Dockerfile.models` (GPU model server) and `docker/Dockerfile.agent` (CPU worker, installs only the `agent` extra from `uv.lock`).
 
-Prerequisites: steps 4–6 and 8 (code, model files, `scripts/setup_vendor.sh`, `.env.local`), plus the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) so containers can use the GPU.
+Prerequisites: steps 4–6 and 8 (code, model files, `scripts/setup_vendor.sh`, `application.yml`), plus the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) so containers can use the GPU.
 
 ```bash
 docker compose -f docker/docker-compose.yml up --build
 ```
 
-- The model files are mounted read-only from `asr/` and `tts/`; they are not copied into the image.
+- `application.yml` and the model files (`asr/`, `tts/`) are mounted read-only; they are not copied into the images.
 - The model server is only reachable from the agent container, because the compose file does not publish port 9000 to the host.
 - The agent waits until the model server's health check passes.
 - With **Podman** instead of Docker, generate the GPU device spec once with `sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml`, and run the model container with `--device nvidia.com/gpu=all`.
 
 ## Configuration reference
 
-All settings come from environment variables or `.env.local`; see `.env.example`.
+Everything is configured in **`application.yml`** (template: `application.example.yml`). Each process reads only its own sections:
 
-| Setting | Used by | Description |
+| Section | Read by | Keys |
 |---|---|---|
-| `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | agent | LiveKit project credentials (not needed for `console`). |
-| `ANTHROPIC_API_KEY` | agent | Used by the Claude LLM plugin. |
-| `MODELS_URL` | agent | Model server base URL. Default `http://localhost:9000`. |
-| `TTS_SR` | both | TTS output sample rate, **22050**. Must be the same on both sides; the server refuses to start if it doesn't match the checkpoint, and the agent rejects audio whose `X-Sample-Rate` differs. |
-| `MODELS_API_KEY` | both | Optional shared secret. When set, the server requires `X-API-Key` on `/v1/asr` and `/v1/tts`, and the agent sends it. |
-| `LLM_MODEL`, `LLM_EFFORT` | agent | Default `claude-opus-5-5` at effort `low` (current Claude models always think; low effort keeps the time to the first spoken word down). |
-| `MIN_ENDPOINTING_DELAY`, `MAX_ENDPOINTING_DELAY` | agent | Seconds of silence before a turn ends. Default 0.6 / 3.0. |
-| `MAX_CALL_DURATION_S` | agent | Hard cap per call. Default 900. |
-| `ASR_DECODER` | server | `rnnt` (default, more accurate) or `ctc` (faster). |
-| `TTS_SPEAKER_ID` | server | 0 (default) or 1. The checkpoint has two voices. |
-| `TTS_N_TIMESTEPS`, `TTS_TEMPERATURE`, `TTS_LENGTH_SCALE` | server | Matcha sampling: ODE steps (10), noise (0.667), speaking rate (>1 slower). |
-| `DEVICE` | server | `cuda` (default) or `cpu`. |
-| `ASR_MODEL_PATH`, `TTS_CKPT_PATH`, `TTS_VOCODER_PATH` | server | Model file locations, if not in `asr/` and `tts/`. |
+| `livekit` | agent | `url`, `api_key`, `api_secret`. LiveKit project credentials; not needed for `console`. |
+| `groq` | agent | `api_key`; `model` (default `llama-3.3-70b-versatile`); `temperature` (0.6); `max_completion_tokens` (300); `reasoning_effort` (only for reasoning models, e.g. `low`). |
+| `agent` | agent | `models_url` (default `http://localhost:9000`); `min_endpointing_delay` / `max_endpointing_delay` (0.6 / 3.0 s of silence before a turn ends); `max_call_duration_s` (900); `stt_timeout_s`, `tts_timeout_s`. |
+| `model_server` | server | `device` (`cuda`/`cpu`); `asr_model_path`, `tts_ckpt_path`, `tts_vocoder_path` (relative to the project root); `asr_decoder` (`rnnt` more accurate, `ctc` faster); `tts_speaker_id` (0 or 1); `tts_n_timesteps` (10), `tts_temperature` (0.667), `tts_length_scale` (1.0, >1 slower speech); `log_level`. |
+| `shared` | both | `tts_sr` (**22050**, must match the TTS checkpoint; the server refuses to start otherwise, and the agent rejects audio with a different `X-Sample-Rate`); `models_api_key` (optional; when set, the server requires it as `X-API-Key` and the agent sends it). |
+
+Groq models on the free tier that work with this agent:
+
+| `groq.model` | Notes |
+|---|---|
+| `llama-3.3-70b-versatile` | Default. Fast, no reasoning step, decent Nepali. |
+| `openai/gpt-oss-120b` | Stronger multilingual output; a reasoning model, so set `reasoning_effort: low` to keep latency down. |
+| `moonshotai/kimi-k2-instruct-0905` | Strong, non-reasoning. |
+| `qwen/qwen3-32b` | Reasoning model; set `reasoning_effort`. |
+| `llama-3.1-8b-instant` | Fastest; weaker Nepali. |
+
+The free tier is rate limited (requests and tokens per minute and per day; see [Groq's limits page](https://console.groq.com/settings/limits)). That's fine for testing, but a busy phone line needs a paid plan.
+
+**Overrides:**
+- Any key can be overridden by an environment variable with the same upper-case name, flattened with its section prefix for `livekit` and `groq`: `GROQ_MODEL`, `LIVEKIT_URL`, `DEVICE`, `TTS_SPEAKER_ID`, `MODELS_URL`, and so on.
+- `APP_CONFIG=/path/to/other.yml` points both processes at a different file.
 
 ## Model server API contract
 
@@ -446,7 +466,7 @@ The greeting is `session.generate_reply(instructions=GREETING_INSTRUCTIONS)` at 
 
 ### Different LLM
 
-Set `LLM_MODEL` (e.g. a faster Claude model) or swap `VoiceClaudeLLM` in `agent/worker.py` for another LiveKit LLM plugin. Test its Nepali quality first; small, fast models often write worse Nepali.
+Change `groq.model` in `application.yml` (see the model table in [Configuration reference](#configuration-reference)), or swap `build_llm()` in `agent/worker.py` for another LiveKit LLM plugin. Test its Nepali quality first; small, fast models often write worse Nepali.
 
 ### Tools (function calling)
 
@@ -474,7 +494,7 @@ The models are not the bottleneck, so per-turn latency is dominated by:
 | Stage | Fix |
 |---|---|
 | Endpointing delay | Tune `MIN_ENDPOINTING_DELAY`; adaptive endpointing. |
-| LLM first token | `LLM_EFFORT=low`, short spoken answers, `preemptive_generation` (on), or a faster model via `LLM_MODEL`. |
+| LLM first token | Groq is already very fast; use a non-reasoning model (or `reasoning_effort: low`), short spoken answers, and `preemptive_generation` (on). |
 | Network | Run the model server close to the agent worker (same machine or region). |
 
 ## Deployment
@@ -484,7 +504,7 @@ The worker opens an outbound connection to LiveKit, so it needs no public IP or 
 - **Containers:** see [Running with Docker](#running-with-docker).
 - **Model server:** don't expose it to the internet. Keep it on a private network (the compose file doesn't publish its port), or set `MODELS_API_KEY` and put TLS in front.
 - **Scaling:** each call is one agent job. GPU inference is serialized per model inside one server process, so measure concurrent calls before sharing the number widely; add server replicas behind a load balancer when needed.
-- **Secrets:** use your platform's secret store instead of `.env.local` in production.
+- **Secrets:** keep `application.yml` readable only by the service user (`chmod 600 application.yml`), or inject secrets as environment variables from your platform's secret store; they override the file.
 - **Safety limits:** calls are capped at `MAX_CALL_DURATION_S`.
 
 ## Troubleshooting
@@ -494,7 +514,8 @@ The worker opens an outbound connection to LiveKit, so it needs no public IP or 
 | Server fails at startup: "checkpoint expects 184 symbols" | The Matcha patch is not applied. Run `scripts/setup_vendor.sh`. |
 | Server fails at startup: `TTS_SR=… but the TTS checkpoint was trained at …` | Set `TTS_SR=22050` on both sides. |
 | `phonemizer` / espeak errors | Install `espeak-ng`. |
-| Agent joins but never speaks | Check `ANTHROPIC_API_KEY`, the worker logs, and `scripts/smoke_tts.sh`. |
+| `error: missing groq.api_key ...` at startup | Fill in that key in `application.yml` (values starting with `YOUR_` count as unset). |
+| Agent joins but never speaks | Check `groq.api_key`, the worker logs (a Groq `429` means you hit the free-tier rate limit), and `scripts/smoke_tts.sh`. |
 | `TTS server returns … Hz but agent TTS_SR=…` | `TTS_SR` differs between agent and server. |
 | ASR returns empty text | Audio shorter than 0.15 s, or the wrong `sr` query param. |
 | Agent cuts the caller off | Increase `MIN_ENDPOINTING_DELAY`. |
@@ -532,7 +553,7 @@ The worker opens an outbound connection to LiveKit, so it needs no public IP or 
 
 ## Cost notes
 
-Costs come from four places: LiveKit (telephony minutes and agent or room usage), the LLM (per token), the GPU running the models, and the caller's phone charges if the number is international. Set a maximum call length (already capped) and review LiveKit's and Anthropic's current pricing before sharing the number publicly.
+Costs come from four places: LiveKit (telephony minutes and agent or room usage), the LLM (per token), the GPU running the models, and the caller's phone charges if the number is international. Set a maximum call length (already capped) and review LiveKit's pricing and Groq's free-tier limits (and paid pricing) before sharing the number publicly.
 
 ## License
 
