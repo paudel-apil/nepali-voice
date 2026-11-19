@@ -31,22 +31,19 @@ This project connects a custom Nepali ASR model and a custom Nepali TTS model to
 2. [How it works](#how-it-works)
 3. [Models](#models)
 4. [Project structure](#project-structure)
-5. [Prerequisites](#prerequisites)
-6. [Installation](#installation)
-7. [Configuration](#configuration)
-8. [Model server API contract](#model-server-api-contract)
-9. [Running](#running)
-10. [Testing](#testing)
-11. [Connecting a phone number](#connecting-a-phone-number)
-12. [Customization](#customization)
-13. [Latency](#latency)
-14. [Deployment](#deployment)
-15. [Troubleshooting](#troubleshooting)
-16. [Known limitations](#known-limitations)
-17. [Roadmap](#roadmap)
-18. [Privacy, consent, and safety](#privacy-consent-and-safety)
-19. [Cost notes](#cost-notes)
-20. [License](#license)
+5. [Running it: step by step](#running-it-step-by-step)
+6. [Configuration reference](#configuration-reference)
+7. [Model server API contract](#model-server-api-contract)
+8. [Testing](#testing)
+9. [Customization](#customization)
+10. [Latency](#latency)
+11. [Deployment](#deployment)
+12. [Troubleshooting](#troubleshooting)
+13. [Known limitations](#known-limitations)
+14. [Roadmap](#roadmap)
+15. [Privacy, consent, and safety](#privacy-consent-and-safety)
+16. [Cost notes](#cost-notes)
+17. [License](#license)
 
 ---
 
@@ -118,54 +115,287 @@ How the order was recovered, since the checkpoint doesn't store the table:
 └── pyproject.toml          # uv project; extras: agent, models
 ```
 
-## Prerequisites
+## Running it: step by step
 
-- Linux with an NVIDIA GPU for the model server (developed on an RTX 5060 Ti / CUDA 12.8). The agent worker runs on CPU.
-- [uv](https://docs.astral.sh/uv/). It installs Python 3.11, which the project requires because NeMo 1.23 and Matcha don't support newer versions.
-- `espeak-ng` (TTS phonemizer) and `git`. `ffmpeg` is optional and only used for playback in the smoke script.
-- A [LiveKit Cloud](https://cloud.livekit.io) project (or a self-hosted LiveKit server with SIP).
-- An Anthropic API key.
-- Optional: the LiveKit CLI (`lk`) for SIP trunks and dispatch rules.
+When everything is running there are **three pieces**:
 
-## Installation
+1. **The model server** (`app/`). It holds the ASR and TTS models on the GPU and answers HTTP requests on port 9000.
+2. **The agent worker** (`python -m agent ...`). It listens to the caller, sends audio to the model server, asks Claude what to say, and plays the reply.
+3. **A way to talk to it**, from easiest to hardest:
+   - your own **mic and speakers** (`console` mode; needs only an Anthropic key),
+   - a **browser** (LiveKit Agents Playground),
+   - a real **phone number**.
+
+You'll use two terminals: one for the model server, one for the agent.
+
+> **Once everything is set up, the daily routine is:**
+> ```bash
+> # terminal 1                                   # terminal 2
+> uv run uvicorn app.main:app --port 9000        uv run python -m agent console   # or: dev
+> ```
+
+### Step 1: Check the machine
+
+- **OS:** Linux. Developed on Fedora 44; Ubuntu 22.04+ works the same way with `apt` package names.
+- **GPU:** an NVIDIA GPU with a recent driver (CUDA 12.8 support, which you need for RTX 50-series cards). `nvidia-smi` should list your GPU. Both models together use about 1.1 GB of VRAM.
+  - No GPU? The server also runs on CPU with `DEVICE=cpu`. It's slower but usable for testing: about 250 ms per TTS sentence and 130 ms per ASR utterance on a desktop CPU.
+- **Disk:** about 8 GB for the Python environment (torch, NeMo), plus uv's download cache, plus about 0.8 GB of model files.
 
 ```bash
-git clone https://github.com/paudel-apil/nepali-voice.git && cd nepali-voice
-
-# 1. Model files (not in git)
-#    asr/indicconformer_ne_full_ft.nemo   tts/last.ckpt
-
-# 2. Clone Matcha-TTS + AI4Bharat NeMo into vendor/, apply the Nepali patch, fetch the vocoder
-scripts/setup_vendor.sh
-
-# 3. Python env (Python 3.11, torch cu128, NeMo, Matcha, LiveKit)
-uv python install 3.11
-uv sync --all-extras --group dev
-
-# Agent-only machine (no GPU packages, no vendor/ needed):
-#   uv sync --frozen --extra agent
+nvidia-smi        # should show your GPU and driver version
 ```
 
-Dependency pins in `pyproject.toml` (all needed by the 2024-era NeMo fork and Matcha): `numpy<2`, `huggingface-hub==0.23.2`, `transformers<4.45`, `lightning<2.6`, `pyarrow<21`, `diffusers==0.25.0`. Matcha's demo and training-only dependencies (gradio, notebook, …) are disabled through uv overrides.
+### Step 2: Install system packages
 
-## Configuration
+| Package | Why |
+|---|---|
+| `git`, `curl` | Fetch the code, the third-party repos, and the vocoder |
+| `espeak-ng` | Converts Nepali text to phonemes for the TTS (**required**) |
+| `gcc` / `build-essential` | Compiles Matcha-TTS's small Cython extension |
+| `portaudio` / `libportaudio2` | Mic and speaker access for `console` mode |
+| `ffmpeg` | Optional: plays audio in the smoke test |
 
-Copy `.env.example` to `.env.local` (git-ignored). Both processes read it.
+```bash
+# Fedora
+sudo dnf install git curl espeak-ng gcc portaudio ffmpeg-free
+
+# Ubuntu / Debian
+sudo apt install git curl espeak-ng build-essential libportaudio2 ffmpeg
+```
+
+Check that espeak-ng speaks Nepali:
+
+```bash
+espeak-ng -v ne -q --ipa "नमस्ते"     # prints IPA, e.g. nəmˈʌsteː
+```
+
+### Step 3: Install uv
+
+[uv](https://docs.astral.sh/uv/) manages Python and all dependencies for this project.
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+# open a new terminal, then:
+uv --version
+```
+
+### Step 4: Get the code
+
+```bash
+git clone https://github.com/paudel-apil/nepali-voice.git
+cd nepali-voice
+```
+
+The repository is private, so you need access to it and to be logged in to GitHub (for example with `gh auth login`).
+
+### Step 5: Put the model files in place
+
+The weights are too large for git, so copy them in yourself:
+
+```
+nepali-voice/
+├── asr/indicconformer_ne_full_ft.nemo    (~523 MB)
+└── tts/last.ckpt                         (~240 MB)
+```
+
+Check that they are real model files and not a download error page. Downloads from SharePoint or OneDrive sometimes save a small HTML login page instead of the file.
+
+```bash
+ls -lh asr tts
+file asr/indicconformer_ne_full_ft.nemo   # must say: POSIX tar archive
+file tts/last.ckpt                        # must say: Zip archive data (or "data")
+```
+
+### Step 6: Set up the third-party code (`vendor/`)
+
+```bash
+scripts/setup_vendor.sh
+```
+
+This script:
+
+1. Clones **Matcha-TTS** into `vendor/Matcha-TTS` at a pinned commit and applies `patches/matcha-nepali.patch`. The patch adds the `nepali_cleaners` text frontend and the 6 extra symbols the TTS checkpoint needs.
+2. Clones **AI4Bharat's NeMo fork** (branch `nemo-v2`) into `vendor/NeMo`. The ASR model needs this fork; regular NeMo can't run it.
+3. Downloads the **HiFi-GAN vocoder** to `tts/hifigan_univ_v1` (about 55 MB). The vocoder turns the TTS output into audio.
+
+It is safe to run again. `vendor/` is git-ignored, so never commit it.
+
+### Step 7: Create the Python environment
+
+```bash
+uv python install 3.11              # NeMo 1.23 and Matcha need Python 3.11
+uv sync --all-extras --group dev    # first run downloads several GB (torch, NeMo, ...)
+```
+
+`uv sync` creates `.venv/` with everything: torch (CUDA 12.8 build), NeMo, Matcha-TTS, FastAPI, LiveKit Agents and the test tools. Prefix commands with `uv run`, or activate the env with `source .venv/bin/activate`.
+
+Check that the GPU is visible from Python:
+
+```bash
+uv run python -c "import torch; print(torch.__version__, torch.cuda.is_available(), torch.cuda.get_device_name(0))"
+# 2.11.0+cu128 True NVIDIA GeForce RTX 5060 Ti
+```
+
+### Step 8: Get API keys and create `.env.local`
+
+| Key | Where to get it | Needed for |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | [Claude Console](https://platform.claude.com/) → API keys | Every mode (the agent's brain) |
+| `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | [LiveKit Cloud](https://cloud.livekit.io): create a project, then **Settings → API keys**. The URL looks like `wss://<project>.livekit.cloud`. | Browser and phone (`dev`/`start`). Not needed for `console`. |
+
+```bash
+cp .env.example .env.local
+nano .env.local        # or any editor: fill in the keys
+```
+
+A minimal `.env.local`:
+
+```ini
+ANTHROPIC_API_KEY=sk-ant-...
+LIVEKIT_URL=wss://your-project.livekit.cloud
+LIVEKIT_API_KEY=API...
+LIVEKIT_API_SECRET=...
+MODELS_URL=http://localhost:9000
+TTS_SR=22050
+```
+
+Both the model server and the agent read `.env.local` automatically. It is git-ignored; never commit it. Every other setting is optional; see [Configuration reference](#configuration-reference).
+
+### Step 9: Start the model server (terminal 1)
+
+```bash
+uv run uvicorn app.main:app --host 127.0.0.1 --port 9000
+```
+
+It loads both models, runs a warm-up, and then accepts requests. This takes about 15 seconds. Wait for these lines:
+
+```
+INFO app.ml.registry: warm-up done: tts 48 ms, asr 41 ms, round-trip transcript 'नमस्ते तपाईलाई कस्तो छ'
+INFO app.main: models ready (tts_sr=22050)
+INFO:     Application startup complete.
+```
+
+The warm-up synthesizes a sentence and transcribes it back. If the transcript looks like Nepali, both models work.
+
+Leave this terminal running. In a second terminal, check it:
+
+```bash
+curl http://localhost:9000/v1/health
+# {"status":"ready","tts_sr":22050}
+
+scripts/smoke_tts.sh "नमस्ते, तपाईंलाई कस्तो छ?"
+# synthesized ... bytes @ 22050 Hz
+# ASR round trip: {"text":"नमस्ते तपाईलाई कस्तो छ"}
+# (and plays the audio if ffmpeg is installed)
+```
+
+Interactive API docs are at http://localhost:9000/docs.
+
+### Step 10 (optional): Run the tests
+
+```bash
+uv run pytest            # fast unit tests, no GPU or model files needed
+uv run pytest -m gpu     # loads the real models and checks a TTS -> ASR round trip
+```
+
+### Step 11: Talk to it from your computer (terminal 2)
+
+The model server must be running (step 9).
+
+```bash
+uv run python -m agent console
+```
+
+- **Use headphones**; otherwise the agent hears itself through your speakers.
+- The agent greets you in Nepali. Speak Nepali, pause, and it answers. You can interrupt it while it talks.
+- This mode needs only `ANTHROPIC_API_KEY`. No LiveKit server or account is used.
+- Stop with `Ctrl+C`.
+- livekit-agents 1.8 prints a notice that `console` is deprecated in favour of the LiveKit CLI's `lk agent console` ([setup](https://docs.livekit.io/reference/developer-tools/livekit-cli/#setup)). The built-in command still works.
+
+### Step 12: Talk to it from a browser
+
+1. Make sure `LIVEKIT_URL`, `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` are in `.env.local`.
+2. In terminal 2, start the worker in development mode (it auto-reloads when you edit code):
+   ```bash
+   uv run python -m agent dev
+   ```
+   It connects **out** to LiveKit Cloud and waits for rooms. You don't need a public IP, port forwarding or a tunnel.
+3. Open the [LiveKit Agents Playground](https://agents-playground.livekit.io), sign in with your LiveKit account, pick the same project, and click **Connect**.
+4. Allow microphone access. The worker is dispatched into the room automatically and greets you.
+
+### Step 13: Talk to it over the phone
+
+Keep the worker running in `dev` (or `start`) mode, then:
+
+1. In the LiveKit dashboard open **Telephony → Phone Numbers → Buy number**. Check which countries and number types your plan offers.
+2. Create a **dispatch rule** for that number. Use an **individual** rule so each call gets its own room (for example with the room prefix `call-`). The worker registers without an agent name, so it joins new rooms automatically.
+3. Dial the number.
+
+Notes:
+
+- If the number is outside Nepal, callers pay international rates. For demos, use a SIP softphone or the browser Playground.
+- Trial or free-tier telephony may limit who can call and for how many minutes.
+- CLI alternative for dispatch rules: `lk sip dispatch create <rule.json>`.
+- To behave differently per caller, read the SIP participant attributes (such as `sip.phoneNumber`) in `agent/worker.py`'s entrypoint.
+
+### Step 14: Run it for real (production mode)
+
+```bash
+uv run uvicorn app.main:app --host 127.0.0.1 --port 9000     # model server
+uv run python -m agent start                                  # worker, no auto-reload
+```
+
+Run both under a process manager (systemd, or the Docker setup below) so they restart on failure and on boot. You can run several `agent start` workers; LiveKit spreads calls across them.
+
+### Running the agent and model server on different machines
+
+The worker is light (CPU only), so it can run anywhere. The model server needs the GPU.
+
+1. On the GPU machine, bind to the network and require a key:
+   ```bash
+   MODELS_API_KEY=some-long-random-string uv run uvicorn app.main:app --host 0.0.0.0 --port 9000
+   ```
+   Only allow port 9000 from the agent machine (firewall or private network), and put TLS in front if it crosses the internet.
+2. On the agent machine you only need the agent dependencies, not `vendor/` or the GPU:
+   ```bash
+   uv sync --frozen --extra agent
+   ```
+   Set `MODELS_URL=http://<gpu-machine>:9000` and the same `MODELS_API_KEY` in its `.env.local`, then run `uv run python -m agent start`.
+
+### Running with Docker
+
+Two images: `docker/Dockerfile.models` (GPU model server) and `docker/Dockerfile.agent` (CPU worker, installs only the `agent` extra from `uv.lock`).
+
+Prerequisites: steps 4–6 and 8 (code, model files, `scripts/setup_vendor.sh`, `.env.local`), plus the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) so containers can use the GPU.
+
+```bash
+docker compose -f docker/docker-compose.yml up --build
+```
+
+- The model files are mounted read-only from `asr/` and `tts/`; they are not copied into the image.
+- The model server is only reachable from the agent container, because the compose file does not publish port 9000 to the host.
+- The agent waits until the model server's health check passes.
+- With **Podman** instead of Docker, generate the GPU device spec once with `sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml`, and run the model container with `--device nvidia.com/gpu=all`.
+
+## Configuration reference
+
+All settings come from environment variables or `.env.local`; see `.env.example`.
 
 | Setting | Used by | Description |
 |---|---|---|
-| `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | agent | LiveKit project credentials. |
+| `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | agent | LiveKit project credentials (not needed for `console`). |
 | `ANTHROPIC_API_KEY` | agent | Used by the Claude LLM plugin. |
 | `MODELS_URL` | agent | Model server base URL. Default `http://localhost:9000`. |
 | `TTS_SR` | both | TTS output sample rate, **22050**. Must be the same on both sides; the server refuses to start if it doesn't match the checkpoint, and the agent rejects audio whose `X-Sample-Rate` differs. |
-| `MODELS_API_KEY` | both | Optional shared secret. When set, the server requires `X-API-Key` on `/v1/asr` and `/v1/tts`. |
-| `LLM_MODEL`, `LLM_EFFORT` | agent | Default `claude-opus-5-5` at effort `low` (current Claude models always think; low effort keeps time-to-first-word down). |
-| `MIN_ENDPOINTING_DELAY`, `MAX_ENDPOINTING_DELAY` | agent | Silence (s) before a turn ends. Default 0.6 / 3.0. |
+| `MODELS_API_KEY` | both | Optional shared secret. When set, the server requires `X-API-Key` on `/v1/asr` and `/v1/tts`, and the agent sends it. |
+| `LLM_MODEL`, `LLM_EFFORT` | agent | Default `claude-opus-5-5` at effort `low` (current Claude models always think; low effort keeps the time to the first spoken word down). |
+| `MIN_ENDPOINTING_DELAY`, `MAX_ENDPOINTING_DELAY` | agent | Seconds of silence before a turn ends. Default 0.6 / 3.0. |
 | `MAX_CALL_DURATION_S` | agent | Hard cap per call. Default 900. |
 | `ASR_DECODER` | server | `rnnt` (default, more accurate) or `ctc` (faster). |
-| `TTS_SPEAKER_ID` | server | 0 (default) or 1. |
+| `TTS_SPEAKER_ID` | server | 0 (default) or 1. The checkpoint has two voices. |
 | `TTS_N_TIMESTEPS`, `TTS_TEMPERATURE`, `TTS_LENGTH_SCALE` | server | Matcha sampling: ODE steps (10), noise (0.667), speaking rate (>1 slower). |
 | `DEVICE` | server | `cuda` (default) or `cpu`. |
+| `ASR_MODEL_PATH`, `TTS_CKPT_PATH`, `TTS_VOCODER_PATH` | server | Model file locations, if not in `asr/` and `tts/`. |
 
 ## Model server API contract
 
@@ -177,33 +407,14 @@ Copy `.env.example` to `.env.local` (git-ignored). Both processes read it.
 
 ### `POST /v1/tts/synthesize`
 
-- **Body:** `{"text": "<Nepali text>"}` (one sentence is ideal; max 600 characters). Markdown, links, emoji and symbols are stripped first; text with nothing speakable returns an empty body.
+- **Body:** `{"text": "<Nepali text>"}`. One sentence is ideal; the maximum is 600 characters. Markdown, links, emoji and symbols are stripped first, and text with nothing speakable returns an empty body.
 - **Response:** raw 16-bit mono PCM at `TTS_SR`, with an `X-Sample-Rate` header.
 
 ### `GET /v1/health`
 
-`200 {"status": "ready"}` once both models are loaded and warmed up, `503 {"status": "loading"}` before that.
+Returns `200 {"status": "ready"}` once both models are loaded and warmed up, and `503 {"status": "loading"}` before that.
 
 Errors are JSON: `{"error": "bad_audio" | "bad_text" | "model_not_ready", "detail": "..."}`.
-
-## Running
-
-**Terminal 1: model server** (loads both models and warms them up in about 15 s)
-
-```bash
-uv run uvicorn app.main:app --host 127.0.0.1 --port 9000
-scripts/smoke_tts.sh "नमस्ते, तपाईंलाई कस्तो छ?"   # synthesize, transcribe back, play
-```
-
-**Terminal 2: agent**
-
-| Command | What it does |
-|---|---|
-| `uv run python -m agent console` | Talk through your laptop mic and speakers. No LiveKit server or phone needed. Use headphones. |
-| `uv run python -m agent dev` | Connects to LiveKit Cloud with auto-reload. Use this for the Agents Playground and real phone calls. |
-| `uv run python -m agent start` | Production mode. |
-
-Recommended order for the first run: `console`, then `dev` with the LiveKit Agents Playground, then a phone number.
 
 ## Testing
 
@@ -222,20 +433,6 @@ For conversation-level testing, keep 20 to 30 scripted calls covering short answ
 | False cut-offs (agent talks while user still speaking) | under 5% of turns |
 | Interrupt stop time | under 300 ms |
 | ASR word error rate on call-quality audio | track against your studio WER |
-
-## Connecting a phone number
-
-1. In the LiveKit dashboard, open **Telephony → Phone Numbers → Buy number**. Check which countries and number types your plan offers.
-2. Create a **dispatch rule** for that number. Use an "individual" rule so each call gets its own room (for example with the prefix `call-`). The worker registers without an agent name, so it is dispatched to new rooms automatically.
-3. Keep `uv run python -m agent dev` (or `start`) running.
-4. Dial the number.
-
-Notes:
-
-- If the number is outside Nepal, the caller pays international rates. For demos, use a SIP softphone or the browser Playground.
-- Trial or free-tier telephony may limit who can call or how many minutes you get.
-- CLI alternative for dispatch rules: `lk sip dispatch create <rule.json>`.
-- To behave differently per caller, read the SIP participant attributes (such as `sip.phoneNumber`) in `agent/worker.py`'s entrypoint.
 
 ## Customization
 
@@ -284,7 +481,7 @@ The models are not the bottleneck, so per-turn latency is dominated by:
 
 The worker opens an outbound connection to LiveKit, so it needs no public IP or tunnel.
 
-- **Containers:** `docker compose -f docker/docker-compose.yml up --build` builds a GPU model server (`docker/Dockerfile.models`, needs the NVIDIA container toolkit and `vendor/` from `scripts/setup_vendor.sh`) and a CPU agent (`docker/Dockerfile.agent`, installs only the `agent` extra from `uv.lock`). Model files are mounted read-only from `asr/` and `tts/`.
+- **Containers:** see [Running with Docker](#running-with-docker).
 - **Model server:** don't expose it to the internet. Keep it on a private network (the compose file doesn't publish its port), or set `MODELS_API_KEY` and put TLS in front.
 - **Scaling:** each call is one agent job. GPU inference is serialized per model inside one server process, so measure concurrent calls before sharing the number widely; add server replicas behind a load balancer when needed.
 - **Secrets:** use your platform's secret store instead of `.env.local` in production.
