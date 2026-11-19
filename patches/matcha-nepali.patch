@@ -1,0 +1,82 @@
+diff --git a/matcha/text/cleaners.py b/matcha/text/cleaners.py
+index a9d5587..d176bfb 100644
+--- a/matcha/text/cleaners.py
++++ b/matcha/text/cleaners.py
+@@ -12,6 +12,7 @@ hyperparameter. Some cleaners are English-specific. You'll typically want to use
+ """
+ 
+ import logging
++import unicodedata
+ import re
+ 
+ import phonemizer
+@@ -32,6 +33,15 @@ global_phonemizer = phonemizer.backend.EspeakBackend(
+     logger=critical_logger,
+ )
+ 
++# Nepali phonemizer (same settings as the English one, espeak-ng voice "ne").
++nepali_phonemizer = phonemizer.backend.EspeakBackend(
++    language="ne",
++    preserve_punctuation=True,
++    with_stress=True,
++    language_switch="remove-flags",
++    logger=critical_logger,
++)
++
+ 
+ # Regular expression matching whitespace:
+ _whitespace_re = re.compile(r"\s+")
+@@ -114,6 +124,32 @@ def english_cleaners2(text):
+     return phonemes
+ 
+ 
++# Devanagari sentence marks -> ASCII punctuation the symbol table knows.
++_nepali_punctuation = str.maketrans({"।": ".", "॥": ".", "‘": '"', "’": '"', "'": '"'})
++# espeak "ne" reads ASCII digits in English; Devanagari digits are read in Nepali.
++_ascii_to_devanagari_digits = str.maketrans("0123456789", "०१२३४५६७८९")
++
++
++def nepali_cleaners(text):
++    """Pipeline for Nepali (Devanagari) text: espeak-ng "ne" phonemes + punctuation + stress.
++
++    Output is NFC-normalised so nasal vowels become the single symbols ã ẽ ĩ õ ũ (and a bare
++    combining tilde elsewhere), matching the extra symbols in symbols.py.
++    """
++    from matcha.text.symbols import symbols  # local import: avoid a cycle at package import
++
++    text = unicodedata.normalize("NFC", text)
++    text = text.translate(_nepali_punctuation).translate(_ascii_to_devanagari_digits)
++    text = collapse_whitespace(text).strip()
++    phonemes = nepali_phonemizer.phonemize([text], strip=True, njobs=1)[0]
++    phonemes = unicodedata.normalize("NFC", phonemes)
++    phonemes = remove_brackets(phonemes)
++    # Drop anything the model has no embedding for (rare espeak output) instead of failing.
++    allowed = set(symbols)
++    phonemes = "".join(ch for ch in phonemes if ch in allowed)
++    return collapse_whitespace(phonemes).strip()
++
++
+ def ipa_simplifier(text):
+     replacements = [
+         ("ɐ", "ə"),
+diff --git a/matcha/text/symbols.py b/matcha/text/symbols.py
+index 7018df5..f3173a2 100644
+--- a/matcha/text/symbols.py
++++ b/matcha/text/symbols.py
+@@ -9,9 +9,15 @@ _letters_ipa = (
+     "ɑɐɒæɓʙβɔɕçɗɖðʤəɘɚɛɜɝɞɟʄɡɠɢʛɦɧħɥʜɨɪʝɭɬɫɮʟɱɯɰŋɳɲɴøɵɸθœɶʘɹɺɾɻʀʁɽʂʃʈʧʉʊʋⱱʌɣɤʍχʎʏʑʐʒʔʡʕʢǀǁǂǃˈˌːˑʼʴʰʱʲʷˠˤ˞↓↑→↗↘'̩'ᵻ"
+ )
+ 
++# Nepali: NFC-normalised espeak-ng ("ne") output contains nasalised vowels that are not in the
++# table above. These were appended (ids 178-183) when training the Nepali checkpoint, so the
++# order must not change: a e i o u with tilde, then the bare combining tilde (for ʌ̃ ɛ̃ ɔ̃ ...).
++# Escaped on purpose: editors may NFD-decompose ã... or drop the invisible combining tilde.
++_nepali_extra = "\u00e3\u1ebd\u0129\u00f5\u0169\u0303"  # ã ẽ ĩ õ ũ ◌̃
++
+ 
+ # Export all symbols:
+-symbols = [_pad] + list(_punctuation) + list(_letters) + list(_letters_ipa)
++symbols = [_pad] + list(_punctuation) + list(_letters) + list(_letters_ipa) + list(_nepali_extra)
+ 
+ # Special symbol ids
+ SPACE_ID = symbols.index(" ")

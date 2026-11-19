@@ -1,0 +1,46 @@
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+
+class Settings(BaseSettings):
+    """Model server settings. Read from env vars and `.env.local`."""
+
+    model_config = SettingsConfigDict(
+        env_file=PROJECT_ROOT / ".env.local", env_file_encoding="utf-8", extra="ignore"
+    )
+
+    device: str = "cuda"
+    # Load models at startup. Tests turn this off and inject fakes.
+    load_models: bool = True
+    # Optional shared secret; when set, every /v1 request must send it as `X-API-Key`.
+    models_api_key: str | None = None
+    log_level: str = "INFO"
+
+    # ASR: fine-tuned multilingual IndicConformer (hybrid RNNT/CTC).
+    asr_model_path: Path = PROJECT_ROOT / "asr" / "indicconformer_ne_full_ft.nemo"
+    asr_language: str = "ne"
+    asr_decoder: Literal["rnnt", "ctc"] = "rnnt"
+    asr_sample_rate: int = 16000
+    # Shorter clips than this are treated as silence and return "".
+    asr_min_audio_seconds: float = 0.15
+
+    # TTS: Matcha-TTS acoustic model + HiFi-GAN vocoder.
+    tts_ckpt_path: Path = PROJECT_ROOT / "tts" / "last.ckpt"
+    tts_vocoder_path: Path = PROJECT_ROOT / "tts" / "hifigan_univ_v1"
+    tts_sr: int = 22050
+    tts_speaker_id: int = 0
+    tts_n_timesteps: int = 10
+    tts_temperature: float = 0.667
+    tts_length_scale: float = 1.0
+    tts_denoiser_strength: float = 0.00025
+    tts_max_chars: int = 600
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

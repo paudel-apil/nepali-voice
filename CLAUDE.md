@@ -2,50 +2,43 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-## Project state
+## What this is
 
-Nepali phone/browser voice agent: LiveKit Agents worker + custom Nepali ASR and TTS + Anthropic LLM. **No source code exists yet** — `README.md` is the design spec (architecture, API contract, config, run modes). Currently the repo holds only model artifacts:
+Nepali phone/browser voice agent built from two processes that talk over HTTP:
 
-- `tts/last.ckpt` — PyTorch Lightning checkpoint of a **Matcha-TTS** model (CFM decoder, `nepali_cleaners` text cleaner, LJSpeech-style data config). Loading it requires a Matcha-TTS install that defines `nepali_cleaners`, and its `sample_rate` hyperparameter determines `TTS_SR`.
-- `asr/indicconformer_ne_full_ft.nemo` — intended to be a fine-tuned IndicConformer (NVIDIA NeMo) Nepali ASR model, but **the file on disk is an 8.7 KB SharePoint login-redirect HTML page, not a model**. It must be re-downloaded before ASR can load.
+- **Model server** `app/` (FastAPI, GPU). It wraps a fine-tuned AI4Bharat IndicConformer ASR (`asr/*.nemo`) and a Matcha-TTS checkpoint (`tts/last.ckpt`) plus the HiFi-GAN universal vocoder (`tts/hifigan_univ_v1`). Endpoints: `POST /v1/asr/transcribe?sr=` (int16 mono PCM in, `{"text"}` out), `POST /v1/tts/synthesize` (`{"text"}` in, int16 PCM at `TTS_SR` out, with an `X-Sample-Rate` header), `GET /v1/health`.
+- **Agent worker** `agent/` (LiveKit Agents 1.8, CPU). `AgentSession` with Silero VAD, `stt.StreamAdapter(NepaliSTT)`, `VoiceClaudeLLM`, and `NepaliTTS`, using `turn_detection="vad"` because LiveKit's turn detector has no Nepali. **The agent must never import torch, NeMo or Matcha.** The agent Docker image installs only the `agent` extra.
 
-No git repo, venv, `requirements.txt`, tests, or lint config exist yet.
+The layout follows the user's global backend structure (`api/v1`, `services`, `ml/registry.py`). There is no DB, so `db/`, `repositories/` and `alembic/` are intentionally absent.
 
-## Architecture (from README)
-
-Two separate processes that talk over HTTP:
-
-1. **Model server** (FastAPI, GPU) — wraps ASR and TTS. Loads models once at startup and runs a warm-up inference.
-   - `POST /transcribe?sr=<rate>`: body is raw little-endian int16 mono PCM; resample internally to the ASR rate; returns `{"text": "..."}`.
-   - `POST /synthesize`: body `{"text": "..."}`; returns raw int16 mono PCM at `TTS_SR`.
-2. **Agent worker** (`agent.py`, CPU, LiveKit Agents) — defines `NepaliSTT` (non-streaming, wrapped in `stt.StreamAdapter` with Silero VAD) and `NepaliTTS` (a `ChunkedStream` per sentence), both HTTP clients of the model server at `MODELS_URL` (default `http://localhost:9000`). Uses `anthropic.LLM`, `turn_detection="vad"` (LiveKit's turn detector doesn't support Nepali), `preemptive_generation=True`, and barge-in. The worker must not depend on torch/NeMo/Matcha.
-
-Invariants:
-- `TTS_SR` must be identical in the agent and the model server; a mismatch makes speech fast, slow, or garbled.
-- LLM output goes straight to TTS, so the system prompt (`INSTRUCTIONS`) must force short spoken Nepali with no markdown, lists, emojis, or symbols. Normalize numbers and punctuation before synthesis.
-- LiveKit Agents' API changes often. Check the installed version's signatures for `stt.STT`, `tts.TTS`, `ChunkedStream`, and `AgentServer` instead of trusting the README snippets.
-
-**Layout:** the README describes a flat `models_server.py`. The user's global backend layout (`app/` with `api/v1/{asr,tts}.py`, `services/`, `ml/registry.py`, `ml/{asr_model,tts_model}.py`, `config.py`) takes precedence for the model server. Keep the LiveKit agent worker as its own entrypoint, outside the FastAPI app.
-
-## Commands (per README)
+## Commands
 
 ```bash
-pip install -r requirements.txt   # livekit-agents[silero,anthropic] python-dotenv httpx numpy fastapi uvicorn
-                                  # model-server env also needs torch, nemo_toolkit, matcha-tts
-
-uvicorn models_server:app --host 0.0.0.0 --port 9000   # model server (adjust module path to app.main:app under the app/ layout)
-
-python agent.py console   # local mic/speakers, no LiveKit needed (use headphones)
-python agent.py dev       # connect to LiveKit Cloud with auto-reload (Playground + phone calls)
-python agent.py start     # production
-
-# smoke-test TTS
-curl -s -X POST localhost:9000/synthesize -H 'Content-Type: application/json' \
-  -d '{"text":"नमस्ते, तपाईंलाई कस्तो छ?"}' --output out.pcm && ffplay -f s16le -ar <TTS_SR> -ac 1 out.pcm
+scripts/setup_vendor.sh                 # clone vendor/ (Matcha-TTS + AI4Bharat NeMo), apply Nepali patch, fetch vocoder
+uv sync --all-extras --group dev        # Python 3.11 env (uv python install 3.11 first)
+uv run uvicorn app.main:app --port 9000 # model server (~15 s to load + warm up)
+scripts/smoke_tts.sh "नमस्ते"            # synthesize -> transcribe back -> play
+uv run python -m agent console|dev|start
+uv run ruff check . && uv run ruff format --check .
+uv run pytest                           # unit tests; no GPU/models (gpu marker deselected by default)
+uv run pytest -m gpu                    # real-model TTS->ASR round trip
+uv run pytest tests/unit/test_api.py::test_transcribe_resamples_to_model_rate
 ```
 
-Secrets go in `.env.local` (`LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `ANTHROPIC_API_KEY`).
+Credentials (`LIVEKIT_*`, `ANTHROPIC_API_KEY`) go in `.env.local`; see `.env.example`.
+
+## Things that are easy to break
+
+- **`vendor/` is git-ignored and must not be pushed.** It holds third-party clones, installed as editable path deps through `[tool.uv.sources]`. The Matcha edits live in the repo as `patches/matcha-nepali.patch`. After changing `vendor/Matcha-TTS`, regenerate it with `(cd vendor/Matcha-TTS && git diff) > patches/matcha-nepali.patch`.
+- **The TTS symbol table is fixed by the checkpoint.** It is upstream Matcha's 178 symbols plus `ã ẽ ĩ õ ũ ◌̃` at IDs 178–183, kept as `\u` escapes in `symbols.py` on purpose. Changing the order or the `nepali_cleaners` pipeline (NFC, espeak-ng `ne`, NFC) silently degrades speech without raising errors. This was recovered from Adam state, embedding similarity and a TTS→ASR CER check (README → Models). `tests/unit/test_nepali_cleaners.py` pins it.
+- **`TTS_SR` must be 22050 on both sides.** The server checks it against the checkpoint at startup; the agent checks `X-Sample-Rate`.
+- **Dependency constraints** (`numpy<2`, `huggingface-hub==0.23.2`, `transformers<4.45`, `lightning<2.6`, `pyarrow<21`, `diffusers==0.25.0`) are required by the NeMo 1.23 fork and Matcha. Keep NumPy as a uv *constraint*, not an *override*: an override makes uv ignore other packages' NumPy requirements and install NumPy-2-only wheels.
+- **The ASR fork's `transcribe()` only accepts file paths**, so `app/ml/asr_model.py` writes a temp WAV to `/dev/shm`. RNNT returns `(best, all)` tuples.
+- **GPU inference is blocking.** Services call models through `run_in_threadpool`, and each model holds a lock, so requests are serialized per model.
+- **LiveKit Agents' API changes quickly.** Check the installed version in `.venv/lib/python3.11/site-packages/livekit/agents/` before changing plugins: `stt.STT._recognize_impl`, `tts.ChunkedStream._run(output_emitter)`, `AgentServer.rtc_session`, and `turn_handling`. For example, `AudioFrame.remix_and_resample` does not exist in 1.8.
+- **LLM output is spoken.** Keep `agent/prompts.py` asking for short plain Nepali sentences. `app/services/text.py` strips markdown, links and emoji server-side as a safety net.
+- `VoiceClaudeLLM` injects `output_config.effort` (default `low`) because the session calls `chat()` without extra kwargs. The default model is `claude-opus-5-5`, configurable with `LLM_MODEL`.
 
 ## Tooling
 
-`.mcp.json` enables a PyCharm MCP server (`mcp__pycharm__*`) for running code, linting, and inspecting the project's interpreter.
+`.mcp.json` (git-ignored, machine-specific port) enables a PyCharm MCP server (`mcp__pycharm__*`).
