@@ -1,0 +1,35 @@
+# docker compose -f docker/docker-compose.yml up --build
+# Needs the NVIDIA container toolkit, model files in asr/ and tts/, and .env.local in the repo root.
+services:
+  models:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.models
+    env_file: ../.env.local
+    environment:
+      ASR_MODEL_PATH: /models/asr/indicconformer_ne_full_ft.nemo
+      TTS_CKPT_PATH: /models/tts/last.ckpt
+      TTS_VOCODER_PATH: /models/tts/hifigan_univ_v1
+    volumes:
+      - ../asr:/models/asr:ro
+      - ../tts:/models/tts:ro
+    # Not published to the host: only the agent talks to it over the compose network.
+    expose: ["9000"]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  agent:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.agent
+    env_file: ../.env.local
+    environment:
+      MODELS_URL: http://models:9000
+    depends_on:
+      models:
+        condition: service_healthy
