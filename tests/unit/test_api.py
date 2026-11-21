@@ -73,7 +73,7 @@ def test_transcribe_too_short_returns_empty_without_calling_model(client, fakes)
     assert r.json() == {"text": ""} and asr.calls == []
 
 
-@pytest.mark.parametrize("sr", [0, -1, 10_000_000])
+@pytest.mark.parametrize("sr", [0, -1, 10_000_000, 191_999, 17_000])
 def test_transcribe_rejects_bad_sample_rate(client, fakes, sr):
     r = client.post("/v1/asr/transcribe", params={"sr": sr}, content=b"\x00\x00" * 4000)
     assert r.status_code == 400 and r.json()["error"] == "bad_audio"
@@ -116,3 +116,55 @@ def test_api_key_enforced_when_configured(client, fakes):
     assert ok.status_code == 200
     # Health stays open for load balancers / probes.
     assert client.get("/v1/health").status_code == 200
+
+
+def test_transcribe_rejects_oversized_body_by_content_length(client, fakes):
+    asr, _ = fakes
+    too_long = b"\x00\x00" * (16000 * 61)  # 61 s @ 16 kHz, limit is 60 s
+    r = client.post("/v1/asr/transcribe", params={"sr": 16000}, content=too_long)
+    assert r.status_code == 413 and r.json()["error"] == "payload_too_large"
+    assert asr.calls == []
+
+
+def test_transcribe_rejects_oversized_streamed_body(client, fakes):
+    # No Content-Length (chunked upload): the limit is enforced while reading.
+    def chunks():
+        for _ in range(61):
+            yield b"\x00\x00" * 16000
+
+    r = client.post("/v1/asr/transcribe", params={"sr": 16000}, content=chunks())
+    assert r.status_code == 413
+
+
+def test_resampling_runs_off_the_event_loop(client, fakes, monkeypatch):
+    import asyncio
+
+    import app.services.asr_service as asr_service
+
+    on_loop = []
+    real = asr_service.resample
+
+    def spy(*args, **kwargs):
+        try:
+            asyncio.get_running_loop()
+            on_loop.append(True)
+        except RuntimeError:
+            on_loop.append(False)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(asr_service, "resample", spy)
+    pcm = float32_to_pcm16(np.zeros(48000, dtype=np.float32))
+    assert client.post("/v1/asr/transcribe", params={"sr": 48000}, content=pcm).status_code == 200
+    assert on_loop == [False]
+
+
+def test_non_ascii_api_key_is_rejected_with_401(client, fakes):
+    app.dependency_overrides[get_settings] = lambda: Settings(
+        load_models=False, models_api_key="s3cret"
+    )
+    r = client.post(
+        "/v1/tts/synthesize",
+        json={"text": "नमस्ते"},
+        headers={"X-API-Key": "clé".encode("latin-1")},
+    )
+    assert r.status_code == 401

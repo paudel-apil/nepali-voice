@@ -1,16 +1,17 @@
 # docker compose -f docker/docker-compose.yml up --build
-# Needs the NVIDIA container toolkit, model files in asr/ and tts/, and .env.local in the repo root.
+# Needs the NVIDIA container toolkit, model files in asr/ and tts/, and application.yml in the
+# repo root. Environment variables below override application.yml inside the containers.
 services:
   models:
     build:
       context: ..
       dockerfile: docker/Dockerfile.models
-    env_file: ../.env.local
     environment:
       ASR_MODEL_PATH: /models/asr/indicconformer_ne_full_ft.nemo
       TTS_CKPT_PATH: /models/tts/last.ckpt
       TTS_VOCODER_PATH: /models/tts/hifigan_univ_v1
     volumes:
+      - ../application.yml:/srv/application.yml:ro
       - ../asr:/models/asr:ro
       - ../tts:/models/tts:ro
     # Not published to the host: only the agent talks to it over the compose network.
@@ -27,9 +28,10 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile.agent
-    env_file: ../.env.local
     environment:
       MODELS_URL: http://models:9000
+    volumes:
+      - ../application.yml:/srv/application.yml:ro
     depends_on:
       models:
         condition: service_healthy

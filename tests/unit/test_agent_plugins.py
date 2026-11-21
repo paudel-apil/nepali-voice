@@ -87,3 +87,47 @@ async def test_tts_rejects_sample_rate_mismatch():
         async for _ in tts.synthesize("नमस्ते", conn_options=NO_RETRY):
             pass
     await tts.aclose()
+
+
+@respx.mock
+async def test_tts_request_uses_session_timeout():
+    route = respx.post(f"{BASE}/v1/tts/synthesize").mock(
+        return_value=httpx.Response(200, content=b"\x00\x00" * 2205)
+    )
+    tts = NepaliTTS(base_url=BASE, sample_rate=22050)
+    opts = APIConnectOptions(max_retry=0, timeout=15)
+    _ = [ev async for ev in tts.synthesize("नमस्ते", conn_options=opts)]
+    await tts.aclose()
+    assert route.calls.last.request.extensions["timeout"]["read"] == 15
+
+
+@respx.mock
+async def test_stt_request_uses_session_timeout():
+    route = respx.post(f"{BASE}/v1/asr/transcribe").mock(
+        return_value=httpx.Response(200, json={"text": ""})
+    )
+    stt = NepaliSTT(base_url=BASE)
+    await stt.recognize([_frame(480)], conn_options=APIConnectOptions(max_retry=0, timeout=7))
+    await stt.aclose()
+    assert route.calls.last.request.extensions["timeout"]["read"] == 7
+
+
+@respx.mock
+async def test_tts_unspeakable_text_yields_silence_without_request():
+    route = respx.post(f"{BASE}/v1/tts/synthesize")
+    tts = NepaliTTS(base_url=BASE, sample_rate=22050)
+    frames = [ev.frame async for ev in tts.synthesize("😊 **", conn_options=NO_RETRY)]
+    await tts.aclose()
+    assert not route.called
+    assert frames and all(not any(f.data) for f in frames)  # silence, no error raised
+
+
+@respx.mock
+async def test_tts_empty_server_audio_yields_silence_not_error():
+    respx.post(f"{BASE}/v1/tts/synthesize").mock(
+        return_value=httpx.Response(200, content=b"", headers={"X-Sample-Rate": "22050"})
+    )
+    tts = NepaliTTS(base_url=BASE, sample_rate=22050)
+    frames = [ev.frame async for ev in tts.synthesize("नमस्ते", conn_options=NO_RETRY)]
+    await tts.aclose()
+    assert frames and all(not any(f.data) for f in frames)

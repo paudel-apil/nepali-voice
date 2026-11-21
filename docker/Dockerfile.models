@@ -13,9 +13,11 @@ WORKDIR /srv
 
 COPY pyproject.toml uv.lock README.md ./
 COPY vendor ./vendor
-RUN uv sync --frozen --no-dev --extra models --no-install-project
+RUN uv sync --frozen --no-dev --extra models --extra cu128 --no-install-project
 
+COPY common ./common
 COPY app ./app
+# Config: mount application.yml at /srv/application.yml (see docker-compose.yml).
 ENV PATH="/srv/.venv/bin:$PATH" LOAD_MODELS=true
 EXPOSE 9000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=120s \

@@ -1,0 +1,22 @@
+# Browser frontend (CPU, tiny): static call page + LiveKit token endpoint. Build from the repo root:
+#   docker build -f docker/Dockerfile.web -t nepali-voice-web .
+FROM docker.io/library/python:3.11-slim
+
+COPY --from=ghcr.io/astral-sh/uv:0.8.22 /uv /usr/local/bin/uv
+ENV UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1 UV_PYTHON_DOWNLOADS=never PYTHONUNBUFFERED=1
+WORKDIR /srv
+
+# Only the web extra from the lockfile: no torch / NeMo / Matcha, so vendor/ is not needed.
+COPY pyproject.toml uv.lock README.md ./
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-dev --extra web --no-install-project --python 3.11
+COPY common ./common
+COPY web ./web
+
+# Config: mount application.yml at /srv/application.yml (see docker/compose.oracle.yml).
+# Listen on all interfaces inside the container; only the reverse proxy can reach it.
+ENV PATH="/srv/.venv/bin:$PATH" WEB_HOST=0.0.0.0 WEB_PORT=8080
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8080/api/health', timeout=4)"
+CMD ["python", "-m", "web"]

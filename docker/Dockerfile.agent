@@ -8,9 +8,13 @@ WORKDIR /srv
 
 # Only the agent extra from the lockfile: no torch / NeMo / Matcha, so vendor/ is not needed.
 COPY pyproject.toml uv.lock README.md ./
-RUN uv sync --frozen --no-dev --extra agent --no-install-project --python 3.11
+# The uv cache lives in a BuildKit cache mount, not in the image.
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-dev --extra agent --no-install-project --python 3.11
+COPY common ./common
 COPY agent ./agent
 RUN /srv/.venv/bin/python -m agent download-files
 
+# Config: mount application.yml at /srv/application.yml (see docker-compose.yml).
 ENV PATH="/srv/.venv/bin:$PATH" MODELS_URL=http://models:9000
 CMD ["python", "-m", "agent", "start"]

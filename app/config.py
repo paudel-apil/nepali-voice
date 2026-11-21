@@ -2,17 +2,19 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import field_validator
+from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+from common.yaml_config import PROJECT_ROOT, YamlSectionsSource
 
 
 class Settings(BaseSettings):
-    """Model server settings. Read from env vars and `.env.local`."""
+    """Model server settings, from the `model_server` and `shared` sections of application.yml.
 
-    model_config = SettingsConfigDict(
-        env_file=PROJECT_ROOT / ".env.local", env_file_encoding="utf-8", extra="ignore"
-    )
+    Environment variables with the same (upper-case) names override the file.
+    """
+
+    model_config = SettingsConfigDict(extra="ignore")
 
     device: str = "cuda"
     # Load models at startup. Tests turn this off and inject fakes.
@@ -28,6 +30,8 @@ class Settings(BaseSettings):
     asr_sample_rate: int = 16000
     # Shorter clips than this are treated as silence and return "".
     asr_min_audio_seconds: float = 0.15
+    # Longer uploads are rejected with 413 (one VAD utterance is normally a few seconds).
+    asr_max_audio_seconds: float = 60.0
 
     # TTS: Matcha-TTS acoustic model + HiFi-GAN vocoder.
     tts_ckpt_path: Path = PROJECT_ROOT / "tts" / "last.ckpt"
@@ -36,9 +40,26 @@ class Settings(BaseSettings):
     tts_speaker_id: int = 0
     tts_n_timesteps: int = 10
     tts_temperature: float = 0.667
-    tts_length_scale: float = 1.0
+    tts_length_scale: float = 0.833  # 1/1.2: speak 1.2x faster than the model default
     tts_denoiser_strength: float = 0.00025
     tts_max_chars: int = 600
+
+    @field_validator("asr_model_path", "tts_ckpt_path", "tts_vocoder_path")
+    @classmethod
+    def _relative_to_project_root(cls, p: Path) -> Path:
+        return p if p.is_absolute() else PROJECT_ROOT / p
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        yaml_source = YamlSectionsSource(settings_cls, {"model_server": "", "shared": ""})
+        return init_settings, env_settings, yaml_source
 
 
 @lru_cache

@@ -14,6 +14,19 @@ logger = logging.getLogger(__name__)
 
 CLEANERS = ["nepali_cleaners"]
 
+# Matcha's cleaners use one module-global espeak-ng phonemizer (ctypes, global C state), which
+# is not thread-safe; requests arrive on several threadpool threads.
+_PHONEMIZER_LOCK = threading.Lock()
+
+
+def text_to_ids(text: str) -> list[int]:
+    """Nepali text -> symbol ids (phonemized with espeak-ng), serialized across threads."""
+    from matcha.text import text_to_sequence
+
+    with _PHONEMIZER_LOCK:
+        ids, _ = text_to_sequence(text, CLEANERS)
+    return ids
+
 
 def _checkpoint_sample_rate(ckpt_path: Path) -> int:
     """Training sample rate, stored by Lightning with the datamodule hyperparameters."""
@@ -82,11 +95,10 @@ class TtsModel:
 
     def synthesize(self, text: str) -> np.ndarray:
         """Nepali text -> mono float32 audio at the checkpoint's sample rate (22050 Hz)."""
-        from matcha.text import text_to_sequence
         from matcha.utils.utils import intersperse
 
         torch = self._torch
-        ids, _ = text_to_sequence(text, CLEANERS)
+        ids = text_to_ids(text)
         if not ids:
             return np.zeros(0, dtype=np.float32)
         x = torch.tensor(intersperse(ids, 0), dtype=torch.long, device=self.device)[None]
