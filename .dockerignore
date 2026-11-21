@@ -1,0 +1,19 @@
+# Keep the build context small and secret-free. Model files are mounted at runtime, and
+# application.yml is mounted read-only; neither belongs in an image.
+.git
+.venv
+**/__pycache__
+**/*.py[cod]
+.pytest_cache
+.ruff_cache
+.idea
+.mcp.json
+.claude
+application.yml
+asr
+tts
+docs
+tests
+*.wav
+*.pcm
+vendor/*/.git

@@ -1,0 +1,43 @@
+# ASR/TTS model server, CPU only (no CUDA), for amd64 and arm64 (e.g. Oracle Ampere A1).
+# Build from the repo root after scripts/setup_vendor.sh, natively on the target machine
+# (QEMU cross-builds of NeMo/Matcha are very slow):
+#   docker build -f docker/Dockerfile.models-cpu -t nepali-voice-models-cpu .
+# Multi-arch (needs buildx + QEMU; slow):
+#   docker buildx build --platform linux/arm64,linux/amd64 -f docker/Dockerfile.models-cpu .
+# Model weights are mounted at runtime (see docker/compose.oracle.yml), not baked in.
+
+# trixie ships espeak-ng 1.52 like the dev box; the TTS phonemes depend on its version.
+FROM docker.io/library/python:3.11-slim-trixie
+
+# build-essential: Matcha's Cython extension and texterrors compile from source on arm64.
+# sox/ffmpeg are not needed: the server reads/writes WAV through soundfile only.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      espeak-ng libsndfile1 build-essential git curl ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+RUN espeak-ng --version && espeak-ng --version | grep -q " 1\.52" \
+ || { echo "expected espeak-ng 1.52 (see CLAUDE.md: TTS symbol table)" >&2; exit 1; }
+
+COPY --from=ghcr.io/astral-sh/uv:0.8.22 /uv /usr/local/bin/uv
+# Use the image's Python 3.11; never download another one.
+ENV UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1 UV_PYTHON_DOWNLOADS=never PYTHONUNBUFFERED=1
+WORKDIR /srv
+
+COPY pyproject.toml uv.lock README.md ./
+COPY vendor ./vendor
+# --extra cpu: torch from the PyTorch CPU index (no CUDA libraries).
+# The uv cache lives in a BuildKit cache mount, not in the image (it would add ~3 GB).
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-dev --extra models --extra cpu --no-install-project --python 3.11 \
+ && .venv/bin/python -c "import torch; v = torch.__version__; print('torch', v); assert v.endswith('+cpu') or not torch.version.cuda, v"
+
+COPY common ./common
+COPY app ./app
+# Config: mount application.yml at /srv/application.yml (see docker/compose.oracle.yml).
+# OMP_NUM_THREADS: one call at a time on 2 cores; leaves room for the agent's VAD.
+ENV PATH="/srv/.venv/bin:$PATH" DEVICE=cpu LOAD_MODELS=true OMP_NUM_THREADS=2 MKL_NUM_THREADS=2
+EXPOSE 9000
+# Loading + warm-up takes minutes on ARM cores: keep the start period long.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=900s --retries=3 \
+  CMD curl -fsS http://localhost:9000/v1/health || exit 1
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "9000"]

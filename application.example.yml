@@ -35,6 +35,23 @@ agent:
   max_endpointing_delay: 3.0
   max_call_duration_s: 900              # hard cap per call
 
+# --- Browser frontend (web) -------------------------------------------------------------
+# `uv run python -m web` serves the call page and issues LiveKit tokens. It uses the
+# livekit: section above (same project as the agent worker).
+web:
+  host: 127.0.0.1                       # 0.0.0.0 to reach it from other machines
+  port: 8080
+  room_prefix: web-                     # each browser call gets a fresh room: web-<random>
+  token_ttl_s: 900                      # how long a token may be used to join
+  # Optional passcode for the call page. Set it whenever the page is reachable by others:
+  # every call uses your LiveKit, Groq and GPU quota. Empty = no passcode. Quote it ("0123"),
+  # and make it long: attempts are not rate-limited.
+  access_code:
+  # Public hostname of the Oracle deployment (docker/compose.oracle.yml). Caddy gets a Let's
+  # Encrypt certificate for it, e.g. my-voice.duckdns.org or 203-0-113-7.sslip.io. Required by
+  # scripts/deploy_oracle.sh; not used when running locally.
+  public_domain:
+
 # --- Model server (GPU) -----------------------------------------------------------------
 model_server:
   device: cuda                          # cuda or cpu
@@ -53,7 +70,7 @@ model_server:
   tts_speaker_id: 0                     # the TTS checkpoint has two voices: 0 or 1
   tts_n_timesteps: 10                   # fewer = faster, lower quality
   tts_temperature: 0.667                # sampling noise; lower = flatter, more stable
-  tts_length_scale: 1.0                 # >1 slower speech, <1 faster
+  tts_length_scale: 0.833               # = 1/speed: 0.833 is 1.2x faster; 1.0 is natural, >1 slower
   tts_denoiser_strength: 0.00025
   tts_max_chars: 600                    # longer text is rejected; the agent sends one sentence
 

@@ -29,3 +29,6 @@ application.yml
 # Audio artifacts from smoke tests
 *.pcm
 *.wav
+
+# Rendered on the VM by scripts/deploy_oracle.sh from web.public_domain
+docker/caddy-site.caddy

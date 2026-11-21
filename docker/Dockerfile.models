@@ -13,7 +13,7 @@ WORKDIR /srv
 
 COPY pyproject.toml uv.lock README.md ./
 COPY vendor ./vendor
-RUN uv sync --frozen --no-dev --extra models --no-install-project
+RUN uv sync --frozen --no-dev --extra models --extra cu128 --no-install-project
 
 COPY common ./common
 COPY app ./app

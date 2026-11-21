@@ -1,0 +1,33 @@
+# Caddy in front of the web container: HTTPS (Let's Encrypt), a body-size cap and security
+# headers. Stock caddy:2 has no rate limiter; the call page relies on web.access_code.
+#
+# The site address comes from web.public_domain in application.yml: scripts/deploy_oracle.sh
+# writes docker/caddy-site.caddy (git-ignored) on the VM, e.g.
+#   nepali-voice.duckdns.org {
+#   	import nepali_voice
+#   }
+
+(nepali_voice) {
+	encode zstd gzip
+
+	# The only request with a body is POST /api/token (a few hundred bytes).
+	request_body {
+		max_size 16KB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		Permissions-Policy "microphone=(self), camera=(), geolocation=(), payment=()"
+		# livekit-client and Google Fonts come from CDNs; LiveKit itself is reached over
+		# wss:/https: at whatever livekit.url says (LiveKit Cloud by default).
+		Content-Security-Policy "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; media-src 'self' blob: mediastream:; connect-src 'self' wss: https:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+		-Server
+	}
+
+	reverse_proxy web:8080
+}
+
+import /etc/caddy/site.caddy

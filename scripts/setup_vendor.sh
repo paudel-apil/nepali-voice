@@ -50,4 +50,5 @@ else
 fi
 
 command -v espeak-ng >/dev/null || echo "WARNING: espeak-ng not found; install it (dnf/apt install espeak-ng) for the TTS phonemizer" >&2
-echo "Done. Next: uv sync --all-extras --group dev"
+echo "Done. Next: uv sync --extra models --extra cu128 --extra agent --extra web --group dev"
+echo "      (no NVIDIA GPU: use --extra cpu instead of --extra cu128)"

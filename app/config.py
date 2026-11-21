@@ -40,7 +40,7 @@ class Settings(BaseSettings):
     tts_speaker_id: int = 0
     tts_n_timesteps: int = 10
     tts_temperature: float = 0.667
-    tts_length_scale: float = 1.0
+    tts_length_scale: float = 0.833  # 1/1.2: speak 1.2x faster than the model default
     tts_denoiser_strength: float = 0.00025
     tts_max_chars: int = 600
 

@@ -1,0 +1,92 @@
+# Everything on one CPU-only VM (Oracle Cloud Always Free, Ampere A1 arm64; also works on amd64).
+# Deploy with scripts/deploy_oracle.sh, which also writes docker/caddy-site.caddy from
+# web.public_domain. On the VM:
+#   docker compose -f docker/compose.oracle.yml up -d --build
+#   docker compose -f docker/compose.oracle.yml logs -f agent
+# Settings come from ../application.yml (mounted read-only); the environment values below
+# override it inside the containers. No .env files (CLAUDE.md).
+name: nepali-voice
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+services:
+  models:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.models-cpu
+    environment:
+      DEVICE: cpu
+      ASR_MODEL_PATH: /models/asr/indicconformer_ne_full_ft.nemo
+      TTS_CKPT_PATH: /models/tts/last.ckpt
+      TTS_VOCODER_PATH: /models/tts/hifigan_univ_v1
+      OMP_NUM_THREADS: "2"
+      MKL_NUM_THREADS: "2"
+    volumes:
+      - ../application.yml:/srv/application.yml:ro
+      - ../asr:/models/asr:ro
+      - ../tts:/models/tts:ro
+    # Compose network only: never published on the host.
+    expose: ["9000"]
+    mem_limit: 4g
+    # Under contention the agent wins (see agent.cpu_shares): inference can wait a few ms,
+    # the agent's audio loop cannot.
+    cpu_shares: 512
+    restart: unless-stopped
+    logging: *logging
+
+  agent:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.agent
+    environment:
+      MODELS_URL: http://models:9000
+    volumes:
+      - ../application.yml:/srv/application.yml:ro
+    depends_on:
+      models:
+        condition: service_healthy
+    # A weight, not a quota: LiveKit's worker measures load against its cgroup's cpu.max, so
+    # a `cpus:` cap would make it reach its 0.7 load_threshold (and refuse calls) much sooner.
+    cpu_shares: 2048
+    mem_limit: 3g
+    restart: unless-stopped
+    logging: *logging
+
+  web:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.web
+    environment:
+      WEB_HOST: 0.0.0.0
+      WEB_PORT: "8080"
+    volumes:
+      - ../application.yml:/srv/application.yml:ro
+    expose: ["8080"]
+    mem_limit: 256m
+    restart: unless-stopped
+    logging: *logging
+
+  caddy:
+    image: docker.io/library/caddy:2
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy-site.caddy:/etc/caddy/site.caddy:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+    mem_limit: 256m
+    restart: unless-stopped
+    logging: *logging
+
+volumes:
+  caddy_data:
+  caddy_config:

@@ -6,6 +6,7 @@ import yaml
 from agent.config import AgentSettings, MissingSettingError
 from app.config import Settings
 from common.yaml_config import PROJECT_ROOT, load_sections
+from web.config import WebSettings
 
 EXAMPLE = PROJECT_ROOT / "application.example.yml"
 
@@ -19,6 +20,10 @@ groq:
   model: qwen/qwen3-32b
 agent:
   models_url: http://gpu-box:9000
+web:
+  port: 8181
+  access_code: open-sesame
+  public_domain: voice.example.org
 model_server:
   device: cpu
   tts_speaker_id: 1
@@ -69,6 +74,19 @@ def test_sections_do_not_leak_between_processes(config_file):
     assert not hasattr(Settings(), "groq_api_key")
 
 
+def test_web_reads_its_sections(config_file, monkeypatch):
+    s = WebSettings()
+    assert s.livekit_url == "wss://demo.livekit.cloud"
+    assert s.web_port == 8181
+    assert s.web_access_code == "open-sesame"
+    assert s.web_public_domain == "voice.example.org"
+    assert s.web_room_prefix == "web-"  # default
+    assert not s.livekit_configured  # api_key is a placeholder, api_secret is blank
+    assert not hasattr(s, "groq_api_key")
+    monkeypatch.setenv("WEB_ACCESS_CODE", "from-env")
+    assert WebSettings().web_access_code == "from-env"
+
+
 def test_environment_overrides_file(config_file, monkeypatch):
     monkeypatch.setenv("GROQ_MODEL", "llama-3.1-8b-instant")
     monkeypatch.setenv("DEVICE", "cuda")
@@ -85,13 +103,12 @@ def test_missing_file_falls_back_to_defaults(tmp_path, monkeypatch):
 def test_example_file_keys_all_map_to_settings():
     """A typo in application.example.yml would be silently ignored; catch it here."""
     data = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
-    agent_fields = AgentSettings.model_fields
-    server_fields = Settings.model_fields
-    prefixes = {"livekit": "livekit_", "groq": "groq_"}
+    all_fields = AgentSettings.model_fields | Settings.model_fields | WebSettings.model_fields
+    prefixes = {"livekit": "livekit_", "groq": "groq_", "web": "web_"}
     for section, values in data.items():
         for key in values:
             field = prefixes.get(section, "") + key
-            known = field in agent_fields or field in server_fields
+            known = field in all_fields
             assert known, f"{section}.{key} in application.example.yml matches no setting"
 
 
@@ -105,9 +122,10 @@ def test_example_file_has_placeholders_for_every_secret():
 def test_every_setting_is_documented_in_example_file():
     """New settings must be added to application.example.yml too (see CLAUDE.md)."""
     data = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
-    prefixes = {"livekit": "livekit_", "groq": "groq_"}
+    prefixes = {"livekit": "livekit_", "groq": "groq_", "web": "web_"}
     documented = {prefixes.get(sec, "") + key for sec, vals in data.items() for key in vals}
-    missing = (set(AgentSettings.model_fields) | set(Settings.model_fields)) - documented
+    fields = set(AgentSettings.model_fields) | set(Settings.model_fields)
+    missing = (fields | set(WebSettings.model_fields)) - documented
     assert not missing, f"settings missing from application.example.yml: {sorted(missing)}"
 
 
