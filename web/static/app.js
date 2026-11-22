@@ -46,6 +46,7 @@
     alertEn: $("alert-en"),
     accessForm: $("access-form"),
     accessInput: $("access-code"),
+    voiceInputs: document.querySelectorAll('input[name="voice"]'),
     timer: $("timer"),
     log: $("log"),
     logEmpty: $("log-empty"),
@@ -365,8 +366,49 @@
     }
   }
 
+  // ---------------------------------------------------------------- voice
+
+  const VOICE_KEY = "aawaz.voice";
+
+  function selectedVoice() {
+    const checked = [...ui.voiceInputs].find((input) => input.checked);
+    return checked ? checked.value : "female";
+  }
+
+  function restoreVoice() {
+    let saved = null;
+    try {
+      saved = localStorage.getItem(VOICE_KEY);
+    } catch {
+      // storage blocked (private mode): keep the default
+    }
+    for (const input of ui.voiceInputs) input.checked = input.value === saved;
+    if (![...ui.voiceInputs].some((input) => input.checked)) ui.voiceInputs[0].checked = true;
+  }
+
+  /** Tell the agent about the chosen voice; it applies from the next sentence it speaks. */
+  async function syncVoice(c) {
+    const voice = selectedVoice();
+    if (!c?.connected || c.voice === voice) return;
+    c.voice = voice;
+    try {
+      await c.room.localParticipant.setAttributes({ voice });
+    } catch (err) {
+      console.warn("could not change the voice", err);
+    }
+  }
+
+  function onVoiceChange() {
+    try {
+      localStorage.setItem(VOICE_KEY, selectedVoice());
+    } catch {
+      // storage blocked: the choice still applies to this page
+    }
+    syncVoice(call);
+  }
+
   async function fetchToken() {
-    const body = {};
+    const body = { voice: selectedVoice() };
     const code = ui.accessInput.value.trim();
     if (code) body.access_code = code;
     let r;
@@ -694,6 +736,7 @@
         return;
       }
 
+      c.voice = selectedVoice(); // sent in the token as the caller's `voice` attribute
       const token = await fetchToken();
       if (call !== c) return;
 
@@ -705,6 +748,7 @@
       await c.room.connect(token.server_url, token.participant_token);
       if (call !== c) return;
       c.connected = true;
+      syncVoice(c); // the voice may have been changed while connecting
 
       await c.room.localParticipant.publishTrack(c.micTrack);
       if (call !== c) return;
@@ -814,6 +858,7 @@
     startCall();
   });
   ui.accessInput.addEventListener("input", () => ui.accessInput.removeAttribute("aria-invalid"));
+  for (const input of ui.voiceInputs) input.addEventListener("change", onVoiceChange);
   document.addEventListener("keydown", (ev) => {
     // "m" toggles mute during a call (not while typing).
     const typing = ev.target instanceof Element && ev.target.closest("input, textarea");
@@ -829,6 +874,7 @@
 
   setConn("offline");
   setStatus("idle");
+  restoreVoice();
   loadConfig().then(() => {
     ui.callBtn.disabled = !config.livekit_configured;
   });

@@ -4,6 +4,8 @@ LiveKit wraps non-streaming TTS in a sentence tokenizer automatically, so stream
 synthesized sentence by sentence via `POST /v1/tts/synthesize`.
 """
 
+from collections.abc import Callable
+
 import httpx
 from livekit.agents import (
     APIConnectionError,
@@ -15,6 +17,8 @@ from livekit.agents import (
 from livekit.agents.types import DEFAULT_API_CONNECT_OPTIONS
 from livekit.agents.utils import shortuuid
 
+from common.voices import parse_voice
+
 
 class NepaliTTS(tts.TTS):
     def __init__(
@@ -23,8 +27,11 @@ class NepaliTTS(tts.TTS):
         base_url: str,
         sample_rate: int,
         api_key: str | None = None,
+        voice: Callable[[], str | None] | None = None,
         client: httpx.AsyncClient | None = None,
     ) -> None:
+        """`voice` is called before each sentence; None (or returning None) lets the model
+        server use its default voice (model_server.tts_voice)."""
         super().__init__(
             capabilities=tts.TTSCapabilities(streaming=False),
             sample_rate=sample_rate,
@@ -33,6 +40,10 @@ class NepaliTTS(tts.TTS):
         headers = {"X-API-Key": api_key} if api_key else {}
         # Per-request timeouts come from LiveKit's conn_options (AgentSession conn_options).
         self._client = client or httpx.AsyncClient(base_url=base_url.rstrip("/"), headers=headers)
+        self._voice = voice
+
+    def current_voice(self) -> str | None:
+        return parse_voice(self._voice()) if self._voice else None
 
     @property
     def model(self) -> str:
@@ -71,12 +82,15 @@ class NepaliChunkedStream(tts.ChunkedStream):
             output_emitter.push(_silence(tts_.sample_rate))
             output_emitter.flush()
             return
+        body = {"text": self.input_text}
+        if voice := tts_.current_voice():
+            body["voice"] = voice
         pushed = 0
         try:
             async with tts_._client.stream(
                 "POST",
                 "/v1/tts/synthesize",
-                json={"text": self.input_text},
+                json=body,
                 timeout=self._conn_options.timeout,  # from the session's tts_conn_options
             ) as resp:
                 if resp.status_code != 200:

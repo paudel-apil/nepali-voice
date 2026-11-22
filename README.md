@@ -442,11 +442,14 @@ Run them under a process manager (systemd, or Docker) so they restart on failure
    { "dispatch_rule": { "name": "nepali-agent-individual",
                         "rule": { "dispatch_rule_individual": { "room_prefix": "call-" } } } }
    ```
-3. **Claim the free US number** and attach the rule. You can also use the dashboard: **Telephony → Phone Numbers**.
+3. **Claim the free US number.** You can also use the dashboard: **Telephony → Phone Numbers**.
    ```bash
    lk number search --country-code US --limit 10
-   lk number purchase --numbers +1XXXXXXXXXX --sip-dispatch-rule-id SDR_xxx
+   lk number purchase --numbers +1XXXXXXXXXX
    ```
+   Don't pass `--sip-dispatch-rule-id`. The rule from step 2 lists no numbers, so it is a catch-all that already applies to every number on the project, and LiveKit refuses to attach a catch-all rule through the number API (`... is a catch all dispatch rule`). `lk number list` shows `-` in the rule column; that's expected.
+
+   `lk` can use the credentials in `application.yml` instead of `lk cloud auth`: export `LIVEKIT_URL`, `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` before running it.
 4. **Test** by dialling the +1 number from any phone with the worker running (`agent dev`/`start`, or the Oracle VM). The agent should greet you in Nepali.
 5. **On the Nepali SIM, turn on forwarding** of all calls:
    - Dial `**21*+1XXXXXXXXXX#`. Some networks want `**21*001XXXXXXXXXX#`.
@@ -472,7 +475,7 @@ Everything is configured in **`application.yml`**. The template, `application.ex
 | `groq` | agent | `api_key`; `model` (default `llama-3.3-70b-versatile`); `temperature` (0.6); `max_completion_tokens` (300); `reasoning_effort` (only for reasoning models, e.g. `low`). |
 | `agent` | agent | `models_url` (default `http://localhost:9000`); `min_endpointing_delay` / `max_endpointing_delay` (0.6 / 3.0 s of silence before a turn ends); `max_call_duration_s` (900); `stt_timeout_s` / `tts_timeout_s` (10 / 15 s per request). |
 | `web` | web | `host` (`127.0.0.1`), `port` (8080); `room_prefix` (`web-`); `token_ttl_s` (900); `access_code` (optional passcode, **quoted**); `public_domain` (hostname Caddy serves in the Oracle deployment, e.g. `my-voice.duckdns.org`). |
-| `model_server` | server | `device` (`cuda`/`cpu`); `asr_model_path`, `tts_ckpt_path`, `tts_vocoder_path` (relative to the project root); `asr_decoder` (`rnnt` more accurate, `ctc` faster); `tts_speaker_id` (0 or 1); `tts_n_timesteps` (10), `tts_temperature` (0.667), `tts_length_scale` (0.833 = 1.2× faster; 1/speed, >1 slower); `asr_min_audio_seconds` / `asr_max_audio_seconds` (0.15 / 60); `tts_max_chars` (600); `log_level`. |
+| `model_server` | server | `device` (`cuda`/`cpu`); `asr_model_path`, `tts_ckpt_path`, `tts_vocoder_path` (relative to the project root); `asr_decoder` (`rnnt` more accurate, `ctc` faster); `tts_voice` (`female` or `male`; default `female`, used when a request names no voice, e.g. phone calls); `tts_female_speed` / `tts_male_speed` (1.2 / 1.0; 1.0 is natural, 1.2 is 20 % faster, allowed 0.5–2.0); `tts_n_timesteps` (10), `tts_temperature` (0.667); `asr_min_audio_seconds` / `asr_max_audio_seconds` (0.15 / 60); `tts_max_chars` (600); `log_level`. |
 | `shared` | all | `tts_sr` (**22050**, must match the TTS checkpoint; the server refuses to start otherwise, and the agent rejects audio with a different `X-Sample-Rate`); `models_api_key` (optional; when set, the server requires it as `X-API-Key` and the agent sends it). |
 
 Groq models on the free tier that work with this agent:
@@ -488,7 +491,7 @@ Groq models on the free tier that work with this agent:
 The free tier is rate limited (requests and tokens per minute and per day; see [Groq's limits page](https://console.groq.com/settings/limits)). That's fine for testing, but a busy phone line needs a paid plan.
 
 **Overrides:**
-- Any key can be overridden by an environment variable with the same upper-case name, with the section prefix for `livekit`, `groq` and `web`: `GROQ_MODEL`, `LIVEKIT_URL`, `WEB_ACCESS_CODE`, `DEVICE`, `TTS_SPEAKER_ID`, `MODELS_URL`, and so on.
+- Any key can be overridden by an environment variable with the same upper-case name, with the section prefix for `livekit`, `groq` and `web`: `GROQ_MODEL`, `LIVEKIT_URL`, `WEB_ACCESS_CODE`, `DEVICE`, `TTS_VOICE`, `MODELS_URL`, and so on.
 - `APP_CONFIG=/path/to/other.yml` points all processes at a different file. `deploy_oracle.sh` also accepts it, resolving relative paths against your current directory.
 
 ## APIs
@@ -502,7 +505,7 @@ The free tier is rate limited (requests and tokens per minute and per day; see [
 - **Response:** `{"text": "<Nepali transcript>"}`. Clips shorter than 0.15 s return `""`.
 
 **`POST /v1/tts/synthesize`**
-- **Body:** `{"text": "<Nepali text>"}`. One sentence is ideal; the maximum is 600 characters. Markdown, links, emoji and symbols are stripped first, and text with nothing speakable returns an empty body.
+- **Body:** `{"text": "<Nepali text>", "voice": "female"}`. `voice` is optional (`female` or `male`); without it the server uses `model_server.tts_voice`, and an unknown voice returns 422. One sentence is ideal; the maximum is 600 characters. Markdown, links, emoji and symbols are stripped first, and text with nothing speakable returns an empty body.
 - **Response:** raw 16-bit mono PCM at `TTS_SR`, with an `X-Sample-Rate` header.
 
 **`GET /v1/health`** returns `200 {"status": "ready"}` once both models are loaded and warmed up, and `503 {"status": "loading"}` before that.
@@ -550,7 +553,11 @@ The greeting is `session.generate_reply(instructions=GREETING_INSTRUCTIONS)` at 
 
 ### Voice and speed
 
-`model_server.tts_speaker_id` picks one of the two voices (0 or 1). `tts_length_scale` sets the speed (0.833 = 1.2× faster, the default; 1.0 = natural).
+The TTS checkpoint has two voices: `female` (speaker 0) and `male` (speaker 1). The mapping is in `common/voices.py`, and the server refuses to start if the checkpoint lacks a mapped speaker.
+
+- **Default voice:** `model_server.tts_voice` is used when a request names no voice, which is always the case for phone calls.
+- **Speed:** each voice has its own, `tts_female_speed` (1.2, the default) and `tts_male_speed` (1.0). 1.0 is the model's natural pace and 1.2 is 20 % faster; the allowed range is 0.5–2.0.
+- **Call page:** callers pick Female or Male before or during a call, and the page remembers the choice. A change applies from the agent's next sentence.
 
 ### Different LLM
 
@@ -739,6 +746,12 @@ ssh ubuntu@<vm-ip> 'cd /srv/nepali_voice && docker compose -f docker/compose.ora
 - **Logs:** `$C logs -f --tail=100 agent` (or `models`, `web`, `caddy`). Logs are rotated at 3 × 10 MB per container.
 - **Status / restart:** `$C ps`, `$C restart agent`. Stop everything with `$C down`. Reboots need no action.
 - **Keep it loaded:** Oracle can reclaim an Always Free VM that stays under 20 % CPU, network *and* memory use for 7 days. The loaded models keep memory above that.
+
+**How the pieces work (read this before changing the scripts or compose file):**
+- **Firewall.** Oracle's Ubuntu images end the iptables `INPUT` chain with a `REJECT` rule, so ports 80/443 need `ACCEPT` rules placed *before* it, and also ingress rules in the VCN security list (step 3). `provision_oracle.sh` inserts them into `/etc/iptables/rules.v4` directly and disables iptables-persistent's autosave. It does not call `netfilter-persistent save`, because that would also persist Docker's own chains.
+- **Caddy site address.** `docker/Caddyfile` defines the shared site config as a `nepali_voice` snippet and imports `/etc/caddy/site.caddy`. On the VM, `deploy_oracle.sh` renders that file from `web.public_domain` into `docker/caddy-site.caddy`, which is git-ignored and excluded from rsync. The script rewrites the file in place (same inode) so the running container's bind mount sees the change, and reloads Caddy only when the content changed. To change the domain, edit `application.yml` and re-deploy; don't hard-code the domain in the Caddyfile.
+- **Caddy security policy.** The CSP only allows same-origin scripts, jsDelivr and Google Fonts, with no inline `<script>`/`<style>` (see [Call page look](#call-page-look)).
+- **CPU weights, not caps.** LiveKit's worker measures its load against its cgroup's `cpu.max`. With a `cpus:` quota it hits its 0.7 `load_threshold` early and refuses calls. `compose.oracle.yml` therefore uses `cpu_shares` (agent 2048, models 512), so the agent wins under contention.
 
 ## Troubleshooting
 

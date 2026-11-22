@@ -21,12 +21,15 @@ class FakeAsr:
 
 class FakeTts:
     sample_rate = 22050
+    n_speakers = 2
 
     def __init__(self):
         self.texts: list[str] = []
+        self.calls: list[tuple[int, float]] = []  # (speaker_id, length_scale)
 
-    def synthesize(self, text: str) -> np.ndarray:
+    def synthesize(self, text: str, *, speaker_id: int = 0, length_scale: float = 1.0):
         self.texts.append(text)
+        self.calls.append((speaker_id, length_scale))
         return np.full(2205, 0.25, dtype=np.float32)  # 0.1 s
 
 
@@ -168,3 +171,39 @@ def test_non_ascii_api_key_is_rejected_with_401(client, fakes):
         headers={"X-API-Key": "clé".encode("latin-1")},
     )
     assert r.status_code == 401
+
+
+def test_synthesize_defaults_to_female_voice_at_1_2x(client, fakes):
+    _, tts = fakes
+    assert client.post("/v1/tts/synthesize", json={"text": "नमस्ते"}).status_code == 200
+    speaker, length_scale = tts.calls[-1]
+    assert speaker == 0  # female, see common/voices.py
+    assert length_scale == pytest.approx(1 / 1.2)
+
+
+def test_synthesize_uses_requested_voice_and_its_speed(client, fakes):
+    _, tts = fakes
+    assert (
+        client.post("/v1/tts/synthesize", json={"text": "नमस्ते", "voice": "male"}).status_code == 200
+    )
+    assert tts.calls[-1] == (1, pytest.approx(1.0))
+    app.dependency_overrides[get_settings] = lambda: Settings(
+        load_models=False, tts_voice="male", tts_male_speed=0.8, tts_female_speed=1.5
+    )
+    client.post("/v1/tts/synthesize", json={"text": "नमस्ते"})  # server default is now male
+    assert tts.calls[-1] == (1, pytest.approx(1 / 0.8))
+    client.post("/v1/tts/synthesize", json={"text": "नमस्ते", "voice": "female"})
+    assert tts.calls[-1] == (0, pytest.approx(1 / 1.5))
+
+
+def test_synthesize_rejects_unknown_voice(client, fakes):
+    _, tts = fakes
+    r = client.post("/v1/tts/synthesize", json={"text": "नमस्ते", "voice": "robot"})
+    assert r.status_code == 422 and tts.calls == []
+
+
+def test_speed_out_of_range_is_refused():
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        Settings(load_models=False, tts_female_speed=5)

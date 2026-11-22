@@ -48,7 +48,9 @@ def test_token_has_join_grants_for_a_fresh_room(client_with):
     assert grants.room_join and grants.can_publish and grants.can_subscribe
     assert grants.can_publish_data
     assert grants.can_publish_sources == ["microphone"]
+    assert grants.can_update_own_metadata  # the page changes its voice attribute mid-call
     assert not grants.room_admin and not grants.room_create
+    assert not claims.attributes  # no voice requested: the model server's default applies
 
     # Every call gets its own room and identity.
     again = client.post("/api/token").json()
@@ -124,3 +126,15 @@ def test_health_and_static_page(client_with):
     assert "livekit-client" in page.text
     assert client.get("/app.js").status_code == 200
     assert client.get("/styles.css").status_code == 200
+
+
+def test_token_carries_the_chosen_voice(client_with):
+    client = client_with()
+    body = client.post("/api/token", json={"voice": "male"}).json()
+    claims = api.TokenVerifier(KEY, SECRET).verify(body["participant_token"])
+    assert claims.attributes == {"voice": "male"}
+
+
+def test_unknown_voice_is_rejected(client_with):
+    r = client_with().post("/api/token", json={"voice": "robot"})
+    assert r.status_code == 422 and r.json()["error"] == "bad_request"

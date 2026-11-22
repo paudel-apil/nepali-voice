@@ -43,10 +43,8 @@ class TtsModel:
         vocoder_path: Path,
         *,
         device: str,
-        speaker_id: int,
         n_timesteps: int,
         temperature: float,
-        length_scale: float,
         denoiser_strength: float,
     ):
         import torch
@@ -73,11 +71,8 @@ class TtsModel:
                 f"checkpoint expects {n_vocab} symbols but matcha.text.symbols has {len(symbols)}; "
                 "is the Nepali Matcha patch applied (scripts/setup_vendor.sh)?"
             )
-        n_spks = self._model.hparams.n_spks
-        if not 0 <= speaker_id < max(n_spks, 1):
-            raise ValueError(f"speaker id {speaker_id} out of range (model has {n_spks})")
+        self.n_speakers = max(int(self._model.hparams.n_spks), 1)
         self.sample_rate = _checkpoint_sample_rate(ckpt_path)
-        self._spks = torch.tensor([speaker_id], device=self.device) if n_spks > 1 else None
 
         logger.info("loading HiFi-GAN vocoder %s", vocoder_path)
         self._vocoder = Generator(AttrDict(v1)).to(self.device)
@@ -89,15 +84,22 @@ class TtsModel:
 
         self._n_timesteps = n_timesteps
         self._temperature = temperature
-        self._length_scale = length_scale
         self._denoiser_strength = denoiser_strength
         self._lock = threading.Lock()
 
-    def synthesize(self, text: str) -> np.ndarray:
-        """Nepali text -> mono float32 audio at the checkpoint's sample rate (22050 Hz)."""
+    def synthesize(
+        self, text: str, *, speaker_id: int = 0, length_scale: float = 1.0
+    ) -> np.ndarray:
+        """Nepali text -> mono float32 audio at the checkpoint's sample rate (22050 Hz).
+
+        `length_scale` is 1/speed: 1.0 is the natural pace, 1/1.2 is 20 % faster.
+        """
         from matcha.utils.utils import intersperse
 
         torch = self._torch
+        if not 0 <= speaker_id < self.n_speakers:
+            raise ValueError(f"speaker id {speaker_id} out of range (model has {self.n_speakers})")
+        spks = torch.tensor([speaker_id], device=self.device) if self.n_speakers > 1 else None
         ids = text_to_ids(text)
         if not ids:
             return np.zeros(0, dtype=np.float32)
@@ -109,8 +111,8 @@ class TtsModel:
                 x_lengths,
                 n_timesteps=self._n_timesteps,
                 temperature=self._temperature,
-                spks=self._spks,
-                length_scale=self._length_scale,
+                spks=spks,
+                length_scale=length_scale,
             )
             audio = self._vocoder(out["mel"]).clamp(-1, 1)
             audio = self._denoiser(audio.squeeze(), strength=self._denoiser_strength)

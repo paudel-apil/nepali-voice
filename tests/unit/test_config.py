@@ -26,7 +26,8 @@ web:
   public_domain: voice.example.org
 model_server:
   device: cpu
-  tts_speaker_id: 1
+  tts_voice: male
+  tts_male_speed: 0.9
   asr_model_path: asr/custom.nemo
 shared:
   tts_sr: 22050
@@ -62,7 +63,9 @@ def test_placeholders_and_blanks_count_as_unset(config_file):
 def test_model_server_reads_its_sections(config_file):
     s = Settings()
     assert s.device == "cpu"
-    assert s.tts_speaker_id == 1
+    assert s.tts_voice == "male"
+    assert s.tts_male_speed == 0.9
+    assert s.tts_female_speed == 1.2  # default
     assert s.models_api_key == "s3cret"
     # Relative paths resolve against the project root, not the working directory.
     assert s.asr_model_path == PROJECT_ROOT / "asr" / "custom.nemo"

@@ -21,7 +21,7 @@ async def synthesize(
     settings: SettingsDep,
 ) -> Response:
     """Returns raw little-endian 16-bit mono PCM at TTS_SR (see the X-Sample-Rate header)."""
-    pcm = await service.synthesize_pcm16(body.text)
+    pcm = await service.synthesize_pcm16(body.text, voice=body.voice)
     return Response(
         content=pcm,
         media_type="application/octet-stream",

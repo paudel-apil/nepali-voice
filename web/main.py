@@ -18,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from livekit import api
 from pydantic import BaseModel, Field
 
+from common.voices import VOICE_ATTRIBUTE, Voice
 from web.config import WebSettings, get_web_settings
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -28,6 +29,8 @@ Settings = Annotated[WebSettings, Depends(get_web_settings)]
 class TokenRequest(BaseModel):
     access_code: str | None = Field(default=None, max_length=256)
     participant_name: str | None = Field(default=None, max_length=64)
+    # The agent's TTS voice; omitted means the model server's default (model_server.tts_voice).
+    voice: Voice | None = None
 
 
 class TokenResponse(BaseModel):
@@ -46,7 +49,9 @@ def _error(status_code: int, code: str, detail: str) -> JSONResponse:
     return JSONResponse(status_code=status_code, content={"error": code, "detail": detail})
 
 
-def build_token(settings: WebSettings, identity: str, name: str, room: str) -> str:
+def build_token(
+    settings: WebSettings, identity: str, name: str, room: str, voice: Voice | None = None
+) -> str:
     grants = api.VideoGrants(
         room_join=True,
         room=room,
@@ -55,15 +60,20 @@ def build_token(settings: WebSettings, identity: str, name: str, room: str) -> s
         can_publish_sources=["microphone"],
         can_subscribe=True,
         can_publish_data=True,
+        # Lets the page change its `voice` attribute mid-call (the agent reads it per sentence).
+        can_update_own_metadata=True,
     )
-    return (
+    token = (
         api.AccessToken(settings.livekit_api_key, settings.livekit_api_secret)
         .with_identity(identity)
         .with_name(name)
         .with_grants(grants)
         .with_ttl(timedelta(seconds=settings.web_token_ttl_s))
-        .to_jwt()
     )
+    if voice:
+        # Set at join time, so the agent's greeting is already in the chosen voice.
+        token = token.with_attributes({VOICE_ATTRIBUTE: voice})
+    return token.to_jwt()
 
 
 def create_app() -> FastAPI:
@@ -111,7 +121,7 @@ def create_app() -> FastAPI:
         name = (body.participant_name or "").strip() or "Caller"
         response = TokenResponse(
             server_url=settings.livekit_url or "",
-            participant_token=build_token(settings, identity, name, room),
+            participant_token=build_token(settings, identity, name, room, body.voice),
             room_name=room,
             participant_identity=identity,
         )

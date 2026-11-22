@@ -3,6 +3,7 @@
 import asyncio
 import logging
 
+from livekit import rtc
 from livekit.agents import (
     Agent,
     AgentServer,
@@ -20,6 +21,7 @@ from agent.config import AgentSettings, get_agent_settings
 from agent.plugins.nepali_stt import NepaliSTT
 from agent.plugins.nepali_tts import NepaliTTS
 from agent.prompts import GREETING_INSTRUCTIONS, INSTRUCTIONS
+from common.voices import VOICE_ATTRIBUTE, parse_voice
 
 logger = logging.getLogger("nepali-agent")
 
@@ -66,6 +68,15 @@ def close_on_shutdown(ctx: JobContext, *plugins: NepaliSTT | NepaliTTS) -> None:
     ctx.add_shutdown_callback(_close)
 
 
+def caller_voice(room: rtc.Room) -> str | None:
+    """The voice the browser caller picked (participant attribute set by the call page).
+    Phone (SIP) callers have none, so the model server's default voice is used."""
+    for participant in room.remote_participants.values():
+        if voice := parse_voice(participant.attributes.get(VOICE_ATTRIBUTE)):
+            return voice
+    return None
+
+
 server = build_server(get_agent_settings())
 
 
@@ -78,6 +89,8 @@ async def entrypoint(ctx: JobContext) -> None:
         base_url=settings.models_url,
         sample_rate=settings.tts_sr,
         api_key=settings.models_api_key,
+        # Read before every sentence, so a voice change on the call page applies mid-call.
+        voice=lambda: caller_voice(ctx.room),
     )
     close_on_shutdown(ctx, nepali_stt, nepali_tts)
 

@@ -131,3 +131,26 @@ async def test_tts_empty_server_audio_yields_silence_not_error():
     frames = [ev.frame async for ev in tts.synthesize("नमस्ते", conn_options=NO_RETRY)]
     await tts.aclose()
     assert frames and all(not any(f.data) for f in frames)
+
+
+@respx.mock
+async def test_tts_sends_the_current_voice_per_sentence():
+    import json
+
+    pcm = (np.ones(2205, dtype=np.int16) * 500).tobytes()
+    route = respx.post(f"{BASE}/v1/tts/synthesize").mock(
+        return_value=httpx.Response(200, content=pcm, headers={"X-Sample-Rate": "22050"})
+    )
+    current = {"voice": "male"}
+    tts = NepaliTTS(base_url=BASE, sample_rate=22050, voice=lambda: current["voice"])
+    _ = [ev async for ev in tts.synthesize("नमस्ते", conn_options=NO_RETRY)]
+    assert json.loads(route.calls.last.request.content) == {"text": "नमस्ते", "voice": "male"}
+
+    current["voice"] = "female"  # changed mid-call: applies to the next sentence
+    _ = [ev async for ev in tts.synthesize("धन्यवाद", conn_options=NO_RETRY)]
+    assert json.loads(route.calls.last.request.content)["voice"] == "female"
+
+    current["voice"] = "robot"  # unknown values are not forwarded: server default applies
+    _ = [ev async for ev in tts.synthesize("धन्यवाद", conn_options=NO_RETRY)]
+    assert "voice" not in json.loads(route.calls.last.request.content)
+    await tts.aclose()
