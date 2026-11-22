@@ -740,6 +740,12 @@ ssh ubuntu@<vm-ip> 'cd /srv/nepali_voice && docker compose -f docker/compose.ora
 - **Status / restart:** `$C ps`, `$C restart agent`. Stop everything with `$C down`. Reboots need no action.
 - **Keep it loaded:** Oracle can reclaim an Always Free VM that stays under 20 % CPU, network *and* memory use for 7 days. The loaded models keep memory above that.
 
+**How the pieces work (read this before changing the scripts or compose file):**
+- **Firewall.** Oracle's Ubuntu images end the iptables `INPUT` chain with a `REJECT` rule, so ports 80/443 need `ACCEPT` rules placed *before* it, and also ingress rules in the VCN security list (step 3). `provision_oracle.sh` inserts them into `/etc/iptables/rules.v4` directly and disables iptables-persistent's autosave. It does not call `netfilter-persistent save`, because that would also persist Docker's own chains.
+- **Caddy site address.** `docker/Caddyfile` defines the shared site config as a `nepali_voice` snippet and imports `/etc/caddy/site.caddy`. On the VM, `deploy_oracle.sh` renders that file from `web.public_domain` into `docker/caddy-site.caddy`, which is git-ignored and excluded from rsync. The script rewrites the file in place (same inode) so the running container's bind mount sees the change, and reloads Caddy only when the content changed. To change the domain, edit `application.yml` and re-deploy; don't hard-code the domain in the Caddyfile.
+- **Caddy security policy.** The CSP only allows same-origin scripts, jsDelivr and Google Fonts, with no inline `<script>`/`<style>` (see [Call page look](#call-page-look)).
+- **CPU weights, not caps.** LiveKit's worker measures its load against its cgroup's `cpu.max`. With a `cpus:` quota it hits its 0.7 `load_threshold` early and refuses calls. `compose.oracle.yml` therefore uses `cpu_shares` (agent 2048, models 512), so the agent wins under contention.
+
 ## Troubleshooting
 
 | Symptom | Likely cause and fix |
