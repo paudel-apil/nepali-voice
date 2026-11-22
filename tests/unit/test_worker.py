@@ -70,3 +70,20 @@ async def test_plugins_are_closed_on_shutdown():
     assert len(ctx.callbacks) == 1
     await ctx.callbacks[0]()
     assert a.closed and b.closed  # one failing plugin does not stop the others
+
+
+def test_caller_voice_reads_the_callers_attribute():
+    from types import SimpleNamespace
+
+    from agent.worker import caller_voice
+
+    def room(*attrs):
+        return SimpleNamespace(
+            remote_participants={str(i): SimpleNamespace(attributes=a) for i, a in enumerate(attrs)}
+        )
+
+    assert caller_voice(room({"voice": "male"})) == "male"
+    assert caller_voice(room({}, {"voice": "female"})) == "female"
+    assert caller_voice(room({"sip.phoneNumber": "+977"})) is None  # phone caller: default
+    assert caller_voice(room({"voice": "robot"})) is None
+    assert caller_voice(room()) is None

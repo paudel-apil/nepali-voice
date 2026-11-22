@@ -8,7 +8,7 @@ Nepali phone/browser voice agent built from three processes (the third is option
 
 - **Model server** `app/` (FastAPI, GPU). It wraps a fine-tuned AI4Bharat IndicConformer ASR (`asr/*.nemo`), a Matcha-TTS checkpoint (`tts/last.ckpt`) and the HiFi-GAN universal vocoder (`tts/hifigan_univ_v1`). Endpoints:
   - `POST /v1/asr/transcribe?sr=`: int16 mono PCM in, `{"text"}` out.
-  - `POST /v1/tts/synthesize`: `{"text"}` in, int16 PCM at `TTS_SR` out, plus an `X-Sample-Rate` header.
+  - `POST /v1/tts/synthesize`: `{"text", "voice"?}` in (`voice` is `female`/`male`), int16 PCM at `TTS_SR` out, plus an `X-Sample-Rate` header.
   - `GET /v1/health`.
 - **Agent worker** `agent/` (LiveKit Agents 1.8, CPU). An `AgentSession` with Silero VAD, `stt.StreamAdapter(NepaliSTT)`, a Groq LLM (default `llama-3.3-70b-versatile`) and `NepaliTTS`. It uses `turn_detection="vad"` because LiveKit's turn detector has no Nepali.
 - **Call page** `web/` (FastAPI, CPU, optional). Serves the plain HTML/CSS/JS in `web/static/` and issues a LiveKit token for a fresh room per call at `POST /api/token`. Tokens are gated by `web.access_code` when it is set.
@@ -25,6 +25,12 @@ The layout follows the user's global backend structure. There is no DB, so `db/`
 - **Errors:** raise a subclass of `AppError` (`app/core/exceptions.py`). The handler returns `{"error": code, "detail": message}`.
 - **Tests without models:** `tests/conftest.py` sets `LOAD_MODELS=false`, and `tests/unit/test_api.py` puts fakes that satisfy the `Transcriber`/`Synthesizer` protocols into the registry. Keep heavy imports inside `load_all` and `app/ml/`.
 - **Agent:** `agent/worker.py` creates `server` at import time. `prewarm` loads Silero VAD once per process. `entrypoint` runs once per call: it builds the plugins, starts the session, greets the caller and hangs up after `max_call_duration_s`.
+- **Voice selection** goes through `common/voices.py` (`Voice`, `SPEAKER_IDS`, `VOICE_ATTRIBUTE`):
+  - The call page sends `voice` to `/api/token`, and `web/main.py` puts it in the token as a participant attribute.
+  - Mid-call changes use `setAttributes`, which needs the `can_update_own_metadata` grant.
+  - `NepaliTTS` calls `worker.caller_voice` before every sentence.
+  - The server maps the voice to a speaker ID and a speed (`tts_*_speed`, applied as `length_scale = 1/speed`).
+  - Phone callers have no attribute, so they get `model_server.tts_voice`.
 - `common/` is imported by all three processes, so it may depend only on `httpx`, `numpy` and `pydantic-settings`.
 
 README.md is the user-facing guide (setup, API contract, latency, deployment, troubleshooting). `docs/research/` records the hosting and telephony research behind past decisions.
@@ -64,6 +70,7 @@ All config and secrets live in **`application.yml`** (git-ignored; template `app
 
 - **`vendor/` is git-ignored and must not be pushed.** It holds editable path deps (`[tool.uv.sources]`). After editing `vendor/Matcha-TTS`, regenerate the patch with `(cd vendor/Matcha-TTS && git diff) > patches/matcha-nepali.patch`.
 - **The TTS symbol table is fixed by the checkpoint.** It is upstream Matcha's 178 symbols plus `ã ẽ ĩ õ ũ ◌̃` at IDs 178–183, written as `\u` escapes on purpose. Changing the order or the `nepali_cleaners` pipeline (NFC, espeak-ng `ne`, NFC) silently degrades speech. `test_nepali_cleaners.py` pins it.
+- **Speaker IDs are fixed by the checkpoint:** 0 is female and 1 is male. `load_all` refuses to start if `SPEAKER_IDS` names a speaker the checkpoint lacks. Test fakes must accept `speaker_id`/`length_scale`.
 - **torch comes from the `cpu` or `cu128` extra, never both.** They are a uv `conflicts` pair, so `--all-extras` fails by design. Always pair `--extra models` with one of them; on its own it pulls PyPI torch plus about 15 CUDA packages.
 - **espeak-ng 1.52 everywhere.** Its version is part of the TTS model input. `Dockerfile.models-cpu` uses `python:3.11-slim-trixie` and fails the build on any other version; Ubuntu 24.04 ships 1.51.
 - **espeak-ng is not thread-safe.** `_PHONEMIZER_LOCK` in `app/ml/tts_model.py` guards it. Without the lock, concurrent requests produce each other's speech.

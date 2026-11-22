@@ -3,7 +3,7 @@
 # Copy this file to application.yml (git-ignored) and replace every YOUR_... value.
 # Values still starting with YOUR_, and empty values, are treated as "not set" (default used).
 # Any key can also be overridden by an environment variable with the same upper-case name,
-# e.g. GROQ_API_KEY, LIVEKIT_URL, DEVICE, TTS_SPEAKER_ID. Another file can be used with
+# e.g. GROQ_API_KEY, LIVEKIT_URL, DEVICE, TTS_VOICE. Another file can be used with
 # APP_CONFIG=/path/to/application.yml.
 
 # --- LiveKit (agent worker) -------------------------------------------------------------
@@ -67,10 +67,11 @@ model_server:
   # TTS
   tts_ckpt_path: tts/last.ckpt
   tts_vocoder_path: tts/hifigan_univ_v1
-  tts_speaker_id: 0                     # the TTS checkpoint has two voices: 0 or 1
+  tts_voice: female                     # default voice: female or male (the call page can pick)
+  tts_female_speed: 1.2                 # speaking speed per voice: 1.0 = natural, 1.2 = 20% faster
+  tts_male_speed: 1.0                   #   (allowed range 0.5 - 2.0)
   tts_n_timesteps: 10                   # fewer = faster, lower quality
   tts_temperature: 0.667                # sampling noise; lower = flatter, more stable
-  tts_length_scale: 0.833               # = 1/speed: 0.833 is 1.2x faster; 1.0 is natural, >1 slower
   tts_denoiser_strength: 0.00025
   tts_max_chars: 600                    # longer text is rejected; the agent sends one sentence
 

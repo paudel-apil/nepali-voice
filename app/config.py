@@ -2,9 +2,10 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
+from common.voices import DEFAULT_VOICE, Voice
 from common.yaml_config import PROJECT_ROOT, YamlSectionsSource
 
 
@@ -37,10 +38,13 @@ class Settings(BaseSettings):
     tts_ckpt_path: Path = PROJECT_ROOT / "tts" / "last.ckpt"
     tts_vocoder_path: Path = PROJECT_ROOT / "tts" / "hifigan_univ_v1"
     tts_sr: int = 22050
-    tts_speaker_id: int = 0
+    # Voice used when a request names none (e.g. phone callers); see common/voices.py.
+    tts_voice: Voice = DEFAULT_VOICE
+    # Speaking speed per voice: 1.0 is the model's natural pace, 1.2 is 20 % faster.
+    tts_female_speed: float = Field(1.2, ge=0.5, le=2.0)
+    tts_male_speed: float = Field(1.0, ge=0.5, le=2.0)
     tts_n_timesteps: int = 10
     tts_temperature: float = 0.667
-    tts_length_scale: float = 0.833  # 1/1.2: speak 1.2x faster than the model default
     tts_denoiser_strength: float = 0.00025
     tts_max_chars: int = 600
 
@@ -48,6 +52,9 @@ class Settings(BaseSettings):
     @classmethod
     def _relative_to_project_root(cls, p: Path) -> Path:
         return p if p.is_absolute() else PROJECT_ROOT / p
+
+    def tts_speed(self, voice: Voice) -> float:
+        return self.tts_female_speed if voice == "female" else self.tts_male_speed
 
     @classmethod
     def settings_customise_sources(

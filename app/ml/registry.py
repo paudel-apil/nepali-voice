@@ -9,6 +9,7 @@ import numpy as np
 from app.config import Settings
 from app.core.exceptions import ModelNotReadyError
 from app.services.audio import resample
+from common.voices import DEFAULT_VOICE, SPEAKER_IDS
 
 logger = logging.getLogger(__name__)
 
@@ -23,8 +24,11 @@ class Transcriber(Protocol):
 
 class Synthesizer(Protocol):
     sample_rate: int | None
+    n_speakers: int
 
-    def synthesize(self, text: str) -> np.ndarray: ...
+    def synthesize(
+        self, text: str, *, speaker_id: int = 0, length_scale: float = 1.0
+    ) -> np.ndarray: ...
 
 
 class ModelRegistry:
@@ -48,10 +52,8 @@ class ModelRegistry:
             settings.tts_ckpt_path,
             settings.tts_vocoder_path,
             device=settings.device,
-            speaker_id=settings.tts_speaker_id,
             n_timesteps=settings.tts_n_timesteps,
             temperature=settings.tts_temperature,
-            length_scale=settings.tts_length_scale,
             denoiser_strength=settings.tts_denoiser_strength,
         )
         if self.tts.sample_rate and self.tts.sample_rate != settings.tts_sr:
@@ -60,6 +62,12 @@ class ModelRegistry:
                 f"{self.tts.sample_rate} Hz; set TTS_SR={self.tts.sample_rate} on the model "
                 "server and in the agent"
             )
+        missing = {v: i for v, i in SPEAKER_IDS.items() if i >= self.tts.n_speakers}
+        if missing:
+            raise RuntimeError(
+                f"the TTS checkpoint has {self.tts.n_speakers} speaker(s) but common/voices.py "
+                f"maps {missing}; update SPEAKER_IDS for this checkpoint"
+            )
         self.warmup()
 
     def warmup(self) -> None:
@@ -67,7 +75,7 @@ class ModelRegistry:
         assert self.asr is not None and self.tts is not None
         for _ in range(2):
             t0 = time.perf_counter()
-            audio = self.tts.synthesize(WARMUP_TEXT)
+            audio = self.tts.synthesize(WARMUP_TEXT, speaker_id=SPEAKER_IDS[DEFAULT_VOICE])
             t1 = time.perf_counter()
             text = self.asr.transcribe(
                 resample(audio, self.tts.sample_rate or 22050, self.asr.sample_rate)
