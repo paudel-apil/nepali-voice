@@ -202,14 +202,15 @@ lk project list --json            # "ProjectId": "p_abc123"  -> SIP URI is sip:a
 
    With explicit dispatch you would add `"room_config": {"agents": [{"agent_name": "nepali-agent"}]}` inside `dispatch_rule`.
 
-2. Search for a number, then claim the free one and attach the rule:
+2. Search for a number, then claim the free one:
 
    ```bash
    lk number search --country-code US --area-code 415 --limit 10
-   lk number purchase --numbers +1415XXXXXXX --sip-dispatch-rule-id SDR_xxx
+   lk number purchase --numbers +1415XXXXXXX
    lk number list
-   # attach later instead: lk number update --number +1415XXXXXXX --sip-dispatch-rule-id SDR_xxx
    ```
+
+   Correction (2026-11-22, lk 2.20.1): passing `--sip-dispatch-rule-id` with the rule from step 1 fails with "is a catch all dispatch rule". A rule created without `--trunks` already applies to every number, so no attachment is needed. Calls to the claimed number reached the agent with this setup.
 
 3. Test from any phone by dialling the +1 number. The agent should greet you.
 4. On the Nepali SIM, dial `**21*+1415XXXXXXX#` (some networks want `**21*001415XXXXXXX#`) to forward all calls. Cancel with `##21#`. Call the SIM from another Nepali phone to test.

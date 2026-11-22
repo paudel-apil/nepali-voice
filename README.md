@@ -442,11 +442,14 @@ Run them under a process manager (systemd, or Docker) so they restart on failure
    { "dispatch_rule": { "name": "nepali-agent-individual",
                         "rule": { "dispatch_rule_individual": { "room_prefix": "call-" } } } }
    ```
-3. **Claim the free US number** and attach the rule. You can also use the dashboard: **Telephony → Phone Numbers**.
+3. **Claim the free US number.** You can also use the dashboard: **Telephony → Phone Numbers**.
    ```bash
    lk number search --country-code US --limit 10
-   lk number purchase --numbers +1XXXXXXXXXX --sip-dispatch-rule-id SDR_xxx
+   lk number purchase --numbers +1XXXXXXXXXX
    ```
+   Don't pass `--sip-dispatch-rule-id`. The rule from step 2 lists no numbers, so it is a catch-all that already applies to every number on the project, and LiveKit refuses to attach a catch-all rule through the number API (`... is a catch all dispatch rule`). `lk number list` shows `-` in the rule column; that's expected.
+
+   `lk` can use the credentials in `application.yml` instead of `lk cloud auth`: export `LIVEKIT_URL`, `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` before running it.
 4. **Test** by dialling the +1 number from any phone with the worker running (`agent dev`/`start`, or the Oracle VM). The agent should greet you in Nepali.
 5. **On the Nepali SIM, turn on forwarding** of all calls:
    - Dial `**21*+1XXXXXXXXXX#`. Some networks want `**21*001XXXXXXXXXX#`.
