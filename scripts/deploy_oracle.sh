@@ -108,8 +108,6 @@ cd $APP_DIR
 domain="\$1"; config_changed="\$2"
 # Caddy's site address, from web.public_domain (see docker/Caddyfile).
 printf '%s {\n\timport nepali_voice\n}\n' "\$domain" > docker/caddy-site.caddy.new
-site_changed=0
-cmp -s docker/caddy-site.caddy.new docker/caddy-site.caddy 2>/dev/null || site_changed=1
 # Rewrite in place (same inode) so the running container's bind mount sees the change.
 cat docker/caddy-site.caddy.new > docker/caddy-site.caddy && rm docker/caddy-site.caddy.new
 
@@ -119,7 +117,14 @@ if [ "\$config_changed" = 1 ]; then
 else
   $COMPOSE up -d --build --wait --wait-timeout $HEALTH_TIMEOUT_S
 fi
-[ "\$site_changed" = 0 ] || $COMPOSE exec -T caddy caddy reload --config /etc/caddy/Caddyfile
+# docker/Caddyfile is a single-file bind mount and rsync replaces changed files (new inode), so
+# the running container keeps the old one: recreate Caddy when it differs. Otherwise a graceful
+# reload picks up a new site address.
+if ! $COMPOSE exec -T caddy cat /etc/caddy/Caddyfile | cmp -s - docker/Caddyfile; then
+  $COMPOSE up -d --force-recreate caddy
+else
+  $COMPOSE exec -T caddy caddy reload --config /etc/caddy/Caddyfile
+fi
 docker image prune -f >/dev/null
 EOF
 
