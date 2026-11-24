@@ -8,7 +8,9 @@
 # Activity, any of:
 #   - a call in progress (the agent's /worker reports active_jobs > 0)
 #   - someone logged in over SSH (`who`)
-#   - a deploy in progress (rsync or `docker compose up` / build running)
+#   - a deploy in progress (rsync or `docker compose up` / build running), or a recent touch of
+#     $KEEPALIVE: scripts/deploy_oracle.sh touches it at every step, because a deploy is a
+#     series of short commands that a once-a-minute process check can miss entirely
 # Booting counts as activity too: the stamp lives in /run (tmpfs), so it starts fresh at boot
 # and a VM woken by the wake page gets IDLE_MINUTES for the first call.
 set -euo pipefail
@@ -16,6 +18,7 @@ set -euo pipefail
 IDLE_MINUTES="${IDLE_MINUTES:-15}"
 AGENT_WORKER_URL="${AGENT_WORKER_URL:-http://127.0.0.1:8081/worker}"
 STAMP="${IDLE_STAMP:-/run/nepali-voice/last-active}"
+KEEPALIVE="${IDLE_KEEPALIVE:-/tmp/nepali-voice-keepalive}"
 
 now=$(date +%s)
 mkdir -p "$(dirname "$STAMP")"
@@ -45,7 +48,10 @@ if [ -n "$reason" ]; then
   exit 0
 fi
 
-idle_s=$((now - $(cat "$STAMP")))
+last=$(cat "$STAMP")
+touched=$(stat -c %Y "$KEEPALIVE" 2>/dev/null || echo 0)
+[ "$touched" -le "$last" ] || last=$touched
+idle_s=$((now - last))
 limit_s=$((IDLE_MINUTES * 60))
 if [ "$idle_s" -ge "$limit_s" ]; then
   echo "idle for $((idle_s / 60)) min (limit $IDLE_MINUTES): powering off"

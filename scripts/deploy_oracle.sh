@@ -66,7 +66,10 @@ EOF
 echo "public domain: $DOMAIN"
 
 log "Connecting to $TARGET"
-"${SSH[@]}" true \
+# Every remote step touches the keep-alive file, so scripts/idle_stop.sh (the AWS auto-stop)
+# never powers the VM off between the short commands of a deploy.
+KEEPALIVE="touch /tmp/nepali-voice-keepalive"
+"${SSH[@]}" "$KEEPALIVE" \
   || die "cannot ssh to $TARGET: check the VM's IP, the user (ubuntu) and your SSH key"
 "${SSH[@]}" "test -d $APP_DIR && test -w $APP_DIR" \
   || die "$APP_DIR is missing or not writable: run scripts/provision_oracle.sh on the VM first"
@@ -100,6 +103,7 @@ fi
 log "Building and starting the stack (the first arm64 build takes a long time)"
 "${SSH[@]}" bash -s -- "$DOMAIN" "$CONFIG_CHANGED" <<EOF
 set -euo pipefail
+$KEEPALIVE
 cd $APP_DIR
 domain="\$1"; config_changed="\$2"
 # Caddy's site address, from web.public_domain (see docker/Caddyfile).
@@ -122,7 +126,7 @@ EOF
 log "Waiting for the model server to become healthy (up to ${HEALTH_TIMEOUT_S}s)"
 deadline=$((SECONDS + HEALTH_TIMEOUT_S))
 while :; do
-  status=$("${SSH[@]}" "cd $APP_DIR && docker inspect -f '{{.State.Health.Status}}' \
+  status=$("${SSH[@]}" "$KEEPALIVE; cd $APP_DIR && docker inspect -f '{{.State.Health.Status}}' \
     \$($COMPOSE ps -q models)" 2>/dev/null || echo unknown)
   echo "models: $status"
   [ "$status" = healthy ] && break
@@ -132,7 +136,7 @@ while :; do
 done
 
 log "Smoke test inside the compose network"
-"${SSH[@]}" "cd $APP_DIR && $COMPOSE exec -T models python -" <<'EOF'
+"${SSH[@]}" "$KEEPALIVE; cd $APP_DIR && $COMPOSE exec -T models python -" <<'EOF'
 import httpx
 from common.yaml_config import config_path, load_sections
 
