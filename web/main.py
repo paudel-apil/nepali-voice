@@ -92,17 +92,16 @@ def create_app() -> FastAPI:
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
-    @app.get("/api/ready", responses={503: {"description": "agent not registered yet"}})
+    @app.get("/api/ready", responses={503: {"description": "agent or models not ready yet"}})
     async def ready(settings: Settings) -> JSONResponse:
-        url = settings.web_agent_health_url
-        if url:
-            try:
-                async with httpx.AsyncClient(timeout=3) as client:
+        async with httpx.AsyncClient(timeout=3) as client:
+            for url in settings.ready_urls:
+                try:
                     ok = (await client.get(url)).status_code == 200
-            except httpx.HTTPError:
-                ok = False
-            if not ok:
-                return _error(503, "agent_not_ready", "the agent is not registered with LiveKit")
+                except httpx.HTTPError:
+                    ok = False
+                if not ok:
+                    return _error(503, "not_ready", f"{url} is not ready")
         return JSONResponse({"ready": True}, headers={"Cache-Control": "no-store"})
 
     @app.get("/api/config")

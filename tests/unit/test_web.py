@@ -141,25 +141,30 @@ def test_unknown_voice_is_rejected(client_with):
     assert r.status_code == 422 and r.json()["error"] == "bad_request"
 
 
-def test_ready_without_agent_health_url(client_with):
+def test_ready_without_ready_urls(client_with):
     assert client_with().get("/api/ready").json() == {"ready": True}
 
 
-@pytest.mark.parametrize(("agent_status", "expected"), [(200, 200), (503, 503)])
-def test_ready_follows_the_agent_health(client_with, monkeypatch, agent_status, expected):
+AGENT, MODELS = "http://agent:8081/", "http://models:9000/v1/health"
+
+
+@pytest.mark.parametrize(
+    ("statuses", "expected"),
+    [({AGENT: 200, MODELS: 200}, 200), ({AGENT: 200, MODELS: 503}, 503), ({AGENT: 503}, 503)],
+)
+def test_ready_needs_every_url(client_with, monkeypatch, statuses, expected):
     async def fake_get(self, url, **_):
-        assert url == "http://agent:8081/"
-        return httpx.Response(agent_status)
+        return httpx.Response(statuses.get(url, 200))
 
     monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
-    client = client_with(web_agent_health_url="http://agent:8081/")
+    client = client_with(web_ready_urls=f" {AGENT}, {MODELS} ,")
     response = client.get("/api/ready")
     assert response.status_code == expected
     if expected == 503:
-        assert response.json()["error"] == "agent_not_ready"
+        assert response.json()["error"] == "not_ready"
 
 
-def test_ready_is_503_when_the_agent_is_unreachable(client_with):
+def test_ready_is_503_when_a_url_is_unreachable(client_with):
     # Port 9 (discard) is closed: the connection is refused at once.
-    client = client_with(web_agent_health_url="http://127.0.0.1:9/")
+    client = client_with(web_ready_urls="http://127.0.0.1:9/")
     assert client.get("/api/ready").status_code == 503

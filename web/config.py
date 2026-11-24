@@ -27,10 +27,15 @@ class WebSettings(BaseSettings):
     web_access_code: str | None = None
     # Public hostname for the Oracle deployment; read by scripts/deploy_oracle.sh for Caddy.
     web_public_domain: str | None = None
-    # The agent worker's health URL (200 once it is registered with LiveKit, which it does only
-    # after the model server is healthy). When set, GET /api/ready reports it; the AWS wake page
-    # waits for it. Set by docker/compose.oracle.yml; unset means always ready.
-    web_agent_health_url: str | None = None
+    # Comma-separated URLs that must all answer 200 for GET /api/ready (the AWS wake page waits
+    # for it): the agent worker's health (200 once registered with LiveKit) and the model
+    # server's /v1/health (200 once loaded). After a reboot Docker starts every container at
+    # once, so neither implies the other. Set by docker/compose.oracle.yml; unset = always ready.
+    web_ready_urls: str | None = None
+
+    @property
+    def ready_urls(self) -> list[str]:
+        return [url.strip() for url in (self.web_ready_urls or "").split(",") if url.strip()]
 
     @field_validator("web_access_code", mode="before")
     @classmethod

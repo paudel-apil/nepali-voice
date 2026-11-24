@@ -759,7 +759,7 @@ The same stack runs on an AWS EC2 VM (Free plan credit; `m7i-flex.large`, 2 vCPU
 
 EC2 bills by the hour, so the VM only runs while it is used:
 
-- **Wake page** (`wake/lambda_function.py`): an AWS Lambda with a public Function URL. It asks for the access code, starts the VM, waits until the call page's `GET /api/ready` answers 200, then forwards to the call page with the code filled in. A cold start takes about 1–2 minutes. `/api/ready` checks the agent's worker health on `:8081`, which is 200 once the worker is registered with LiveKit (and so only after the model server has loaded).
+- **Wake page** (`wake/lambda_function.py`): an AWS Lambda with a public Function URL. It asks for the access code, starts the VM, waits until the call page's `GET /api/ready` answers 200, then forwards to the call page with the code filled in. A cold start takes about 1–2 minutes. `/api/ready` (`web.ready_urls`) needs both the agent's worker health on `:8081` (200 once registered with LiveKit) and the model server's `/v1/health` (200 once loaded): after a reboot Docker starts all containers at once, so `depends_on` ordering does not apply and neither implies the other. Measured: about 30 s from the wake request to the server running, plus the model load.
 - **Auto-stop** (`scripts/idle_stop.sh`, run every minute by a systemd timer): powers the VM off after 15 idle minutes. Activity means a call in progress (the agent's `/worker` `active_jobs`), an SSH login, or a deploy running. Booting resets the clock. EC2's default shutdown behaviour, *stop*, turns the poweroff into a stopped instance; `deploy_wake.sh` refuses to continue if it is set to *terminate*.
 
 Setup, once:

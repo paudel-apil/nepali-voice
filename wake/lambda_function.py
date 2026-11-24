@@ -8,7 +8,7 @@ The EC2 VM that runs docker/compose.oracle.yml is stopped while nobody is callin
     POST /start   {"access_code": "..."}: starts the VM if it is stopped
 
 "ready" means the call page's GET /api/ready answers 200, i.e. the agent is registered with
-LiveKit (which it does only after the model server has loaded). The page then forwards to the
+LiveKit and the model server has loaded. The page then forwards to the
 call page with #code=<access code> so it does not have to be typed twice.
 
 Environment (set by scripts/deploy_wake.sh): INSTANCE_ID, SITE_URL (https://...), and

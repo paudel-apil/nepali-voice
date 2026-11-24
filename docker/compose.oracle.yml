@@ -66,8 +66,9 @@ services:
     environment:
       WEB_HOST: 0.0.0.0
       WEB_PORT: "8080"
-      # GET /api/ready (the AWS wake page waits for it) checks the agent's worker health.
-      WEB_AGENT_HEALTH_URL: http://agent:8081/
+      # GET /api/ready (the AWS wake page waits for it): the agent is registered with LiveKit
+      # and the models are loaded. /v1/health needs no API key.
+      WEB_READY_URLS: http://agent:8081/,http://models:9000/v1/health
     volumes:
       - ../application.yml:/srv/application.yml:ro
     expose: ["8080"]
