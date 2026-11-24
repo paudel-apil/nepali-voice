@@ -12,6 +12,10 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anek+Devanagari:wdth,wght@75..125,300..800&family=Space+Grotesk:wght@400;500;600&display=swap">
   <link rel="stylesheet" href="styles.css">
+  <!-- three.js for the 3D background (bg3d.js imports this exact URL); pinned by hash. -->
+  <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js"
+        integrity="sha384-IDC7sAMAIMB/TZ6dgKKPPAKZ2bXXXP8+FBMBC8cU319eBhKITx+PaalhfDkDNH28"
+        crossorigin="anonymous">
 </head>
 <body data-state="idle">
   <a class="skip-link" href="#call-btn">कलमा जानुहोस् · Skip to call</a>
@@ -21,6 +25,8 @@
     <i class="blob blob-blue"></i>
     <i class="blob blob-violet"></i>
     <i class="blob blob-crimson"></i>
+    <canvas id="bg3d" class="bg3d"></canvas>
+    <div class="vignette"></div>
     <div class="grain"></div>
   </div>
 
@@ -190,5 +196,6 @@
           integrity="sha384-HkA7rQNo8H04l1p4zoXX1Cy+h9YoYp8LvKt4vfMFhv4KFk07UkrNwIUnyBum8Pw6"
           crossorigin="anonymous"></script>
   <script src="app.js"></script>
+  <script type="module" src="bg3d.js"></script>
 </body>
 </html>
