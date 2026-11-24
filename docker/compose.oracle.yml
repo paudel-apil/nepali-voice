@@ -53,6 +53,9 @@ services:
     # a `cpus:` cap would make it reach its 0.7 load_threshold (and refuse calls) much sooner.
     cpu_shares: 2048
     mem_limit: 3g
+    # Worker health (/ is 200 once registered with LiveKit) and /worker (active_jobs), for
+    # scripts/idle_stop.sh on the host. Loopback only.
+    ports: ["127.0.0.1:8081:8081"]
     restart: unless-stopped
     logging: *logging
 
@@ -63,6 +66,9 @@ services:
     environment:
       WEB_HOST: 0.0.0.0
       WEB_PORT: "8080"
+      # GET /api/ready (the AWS wake page waits for it): the agent is registered with LiveKit
+      # and the models are loaded. /v1/health needs no API key.
+      WEB_READY_URLS: http://agent:8081/,http://models:9000/v1/health
     volumes:
       - ../application.yml:/srv/application.yml:ro
     expose: ["8080"]

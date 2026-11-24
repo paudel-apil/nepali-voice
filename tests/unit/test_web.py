@@ -1,3 +1,4 @@
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from livekit import api
@@ -138,3 +139,32 @@ def test_token_carries_the_chosen_voice(client_with):
 def test_unknown_voice_is_rejected(client_with):
     r = client_with().post("/api/token", json={"voice": "robot"})
     assert r.status_code == 422 and r.json()["error"] == "bad_request"
+
+
+def test_ready_without_ready_urls(client_with):
+    assert client_with().get("/api/ready").json() == {"ready": True}
+
+
+AGENT, MODELS = "http://agent:8081/", "http://models:9000/v1/health"
+
+
+@pytest.mark.parametrize(
+    ("statuses", "expected"),
+    [({AGENT: 200, MODELS: 200}, 200), ({AGENT: 200, MODELS: 503}, 503), ({AGENT: 503}, 503)],
+)
+def test_ready_needs_every_url(client_with, monkeypatch, statuses, expected):
+    async def fake_get(self, url, **_):
+        return httpx.Response(statuses.get(url, 200))
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
+    client = client_with(web_ready_urls=f" {AGENT}, {MODELS} ,")
+    response = client.get("/api/ready")
+    assert response.status_code == expected
+    if expected == 503:
+        assert response.json()["error"] == "not_ready"
+
+
+def test_ready_is_503_when_a_url_is_unreachable(client_with):
+    # Port 9 (discard) is closed: the connection is refused at once.
+    client = client_with(web_ready_urls="http://127.0.0.1:9/")
+    assert client.get("/api/ready").status_code == 503

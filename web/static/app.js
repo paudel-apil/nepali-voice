@@ -67,10 +67,26 @@
 
   // ---------------------------------------------------------------- orb (centrepiece)
 
+  // Two colours per state: [core, edge]. Listening is electric blue, thinking violet,
+  // speaking crimson, matching the aurora behind the page (styles.css).
+  const ORB_COLORS = {
+    idle: [[92, 110, 255], [200, 60, 160]],
+    connecting: [[110, 120, 255], [155, 92, 255]],
+    waiting: [[110, 120, 255], [155, 92, 255]],
+    initializing: [[110, 120, 255], [155, 92, 255]],
+    listening: [[69, 196, 255], [61, 107, 255]],
+    thinking: [[155, 92, 255], [255, 79, 216]],
+    speaking: [[255, 46, 85], [255, 150, 70]],
+    reconnecting: [[255, 181, 71], [155, 92, 255]],
+    ended: [[110, 116, 140], [70, 76, 100]],
+    error: [[255, 77, 94], [120, 20, 40]],
+  };
+
   /**
-   * The flag's 12-rayed sun inside a ring of 108 mala beads, drawn on a canvas.
-   * Listening: cool moonlight, beads follow the caller's voice. Thinking: a marigold bead
-   * travels round the mala. Speaking: the sun turns crimson and the beads follow the agent.
+   * A liquid orb drawn on a canvas. Its outline is a smooth blob whose bumps follow the
+   * spectrum of whoever is talking (the caller while listening, the agent while speaking),
+   * ringed by thin spectrum bars. Thinking sends a comet round the ring. Colours ease
+   * between states; with reduced motion the shape only breathes with the audio level.
    */
   class Orb {
     constructor(canvas) {
@@ -78,13 +94,12 @@
       this.ctx = canvas.getContext("2d");
       this.mode = "idle";
       this.sources = { agent: null, mic: null };
-      this.beads = 108;
-      this.bands = 54; // mirrored onto the 108 beads
+      this.bands = 48;
       this.spectrum = new Float32Array(this.bands);
       this.level = 0;
-      this.mix = 0; // 0 = moon (snow/blue), 1 = sun (crimson/gold)
-      this.rotation = 0;
-      this.chase = 0;
+      this.colors = ORB_COLORS.idle.map((c) => c.slice());
+      this.phase = 0;
+      this.comet = 0;
       this.freq = null;
       this.wave = null;
       this.last = performance.now();
@@ -110,7 +125,7 @@
       this.sources[kind] = analyser;
     }
 
-    /** Which audio drives the beads: the agent while it speaks, the caller otherwise. */
+    /** Which audio drives the orb: the agent while it speaks, the caller otherwise. */
     activeAnalyser() {
       if (this.mode === "speaking") return this.sources.agent;
       if (this.mode === "listening" || this.mode === "thinking") return this.sources.mic;
@@ -132,12 +147,12 @@
         level = Math.min(1, Math.sqrt(sum / this.wave.length) * 5);
       }
       for (let b = 0; b < this.bands; b++) {
-        // speech lives in the low bins: bin 1..54 covers ~90 Hz..5 kHz at fftSize 512
+        // speech lives in the low bins: bin 1..48 covers ~90 Hz..4.5 kHz at fftSize 512
         const raw = analyser ? this.freq[b + 1] / 255 : 0;
         const v = Math.max(0, Math.min(1, (raw - 0.3) / 0.55));
-        this.spectrum[b] = Math.max(v, this.spectrum[b] * 0.9);
+        this.spectrum[b] = Math.max(v, this.spectrum[b] * 0.88);
       }
-      this.level += (level - this.level) * (level > this.level ? 0.35 : 0.12);
+      this.level += (level - this.level) * (level > this.level ? 0.35 : 0.1);
     }
 
     frame(now) {
@@ -146,14 +161,24 @@
       this.sample();
 
       const still = reducedMotion.matches;
-      const targetMix = { speaking: 1, thinking: 0.55, connecting: 0.2, waiting: 0.2 }[this.mode] ?? 0;
-      this.mix += (targetMix - this.mix) * Math.min(1, dt * 4);
-      const spin = { thinking: 0.9, speaking: 0.18, listening: 0.06 }[this.mode] ?? 0.03;
-      if (!still) this.rotation += spin * dt;
-      this.chase += dt * 34; // beads per second
+      const target = ORB_COLORS[this.mode] || ORB_COLORS.idle;
+      const k = Math.min(1, dt * 3);
+      for (let c = 0; c < 2; c++) {
+        for (let i = 0; i < 3; i++) this.colors[c][i] += (target[c][i] - this.colors[c][i]) * k;
+      }
+      const speed = { thinking: 1.6, speaking: 1.1, listening: 0.8 }[this.mode] ?? 0.45;
+      if (!still) this.phase += dt * speed;
+      this.comet += dt * 2.4;
 
       this.draw(now / 1000, still);
       requestAnimationFrame(this.frame);
+    }
+
+    /** Spectrum value at an angle, mirrored so both halves of the orb move alike. */
+    bandAt(a) {
+      const u = (((a / (Math.PI * 2)) % 1) + 1) % 1;
+      const m = u < 0.5 ? u * 2 : (1 - u) * 2;
+      return this.spectrum[Math.min(this.bands - 1, Math.floor(m * this.bands))];
     }
 
     draw(t, still) {
@@ -163,117 +188,119 @@
       const s = Math.min(w, h);
       const cx = w / 2;
       const cy = h / 2;
-      const amp = still ? 0.35 : 1;
+      const amp = still ? 0.4 : 1;
       const lvl = this.level * amp;
-      const mix = this.mix;
+      const [c1, c2] = this.colors;
+      const p = this.phase;
       ctx.clearRect(0, 0, w, h);
 
-      // Glow: flag-blue at rest, crimson when the agent talks.
-      const breath = still ? 0 : Math.sin(t * 1.6) * 0.04;
-      const glowR = s * (0.42 + lvl * 0.08 + breath * 0.5);
-      const glow = ctx.createRadialGradient(cx, cy, s * 0.05, cx, cy, glowR);
-      glow.addColorStop(0, rgba(lerpColor([0, 56, 147], [220, 20, 60], mix), 0.55 + lvl * 0.35));
-      glow.addColorStop(1, "rgba(5,13,43,0)");
-      ctx.fillStyle = glow;
-      ctx.beginPath();
-      ctx.arc(cx, cy, glowR, 0, Math.PI * 2);
-      ctx.fill();
+      // Halo.
+      const breath = still ? 0 : Math.sin(t * 1.3) * 0.015;
+      const base = s * (0.27 + breath + lvl * 0.035);
+      const halo = ctx.createRadialGradient(cx, cy, base * 0.6, cx, cy, s * 0.5);
+      halo.addColorStop(0, rgba(c1, 0.32 + lvl * 0.3));
+      halo.addColorStop(0.55, rgba(c2, 0.1 + lvl * 0.12));
+      halo.addColorStop(1, rgba(c2, 0));
+      ctx.fillStyle = halo;
+      ctx.fillRect(0, 0, w, h);
 
-      // Mala ring.
-      const ringR = s * 0.4;
-      ctx.strokeStyle = "rgba(244,241,234,0.12)";
-      ctx.lineWidth = Math.max(1, s * 0.002);
-      ctx.beginPath();
-      ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
-      ctx.stroke();
-
-      const beadColor = lerpColor([244, 241, 234], [242, 177, 52], mix);
-      const head = Math.floor(this.chase) % this.beads;
-      for (let i = 0; i < this.beads; i++) {
-        const band = i < this.bands ? i : this.beads - 1 - i;
-        const v = this.spectrum[band] * amp;
-        let glowBead = 0;
-        if (this.mode === "thinking") {
-          if (still) {
-            glowBead = i % 9 === 0 ? 0.8 : 0; // static marks instead of a moving bead
-          } else {
-            const behind = (head - i + this.beads) % this.beads;
-            glowBead = behind < 14 ? 1 - behind / 14 : 0;
-          }
-        }
-        const a = -Math.PI / 2 + (i / this.beads) * Math.PI * 2;
-        const r = ringR + v * s * 0.035;
-        const x = cx + Math.cos(a) * r;
-        const y = cy + Math.sin(a) * r;
-        const br = s * (0.0055 + v * 0.011 + glowBead * 0.005);
-        ctx.fillStyle = glowBead
-          ? rgba([242, 177, 52], 0.35 + glowBead * 0.65)
-          : rgba(beadColor, 0.28 + v * 0.72);
+      // Spectrum ring: thin bars.
+      const ringR = s * 0.405;
+      const bars = 96;
+      ctx.lineCap = "round";
+      ctx.lineWidth = Math.max(1, s * 0.004);
+      for (let i = 0; i < bars; i++) {
+        const a = (i / bars) * Math.PI * 2 - Math.PI / 2;
+        const v = this.bandAt(a + Math.PI / 2) * amp;
+        const len = s * (0.008 + v * 0.06);
+        ctx.strokeStyle = rgba(lerpColor([255, 255, 255], c1, 0.35), 0.12 + v * 0.75);
         ctx.beginPath();
-        ctx.arc(x, y, br, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.moveTo(cx + Math.cos(a) * ringR, cy + Math.sin(a) * ringR);
+        ctx.lineTo(cx + Math.cos(a) * (ringR + len), cy + Math.sin(a) * (ringR + len));
+        ctx.stroke();
       }
 
-      // The 12-rayed sun.
-      const rays = 12;
-      const outer = s * (0.215 + lvl * 0.06 + breath * 0.15);
-      const inner = outer * 0.7;
-      const ray = lerpColor([236, 239, 247], [220, 20, 60], mix);
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate(this.rotation);
-      ctx.beginPath();
-      for (let k = 0; k < rays * 2; k++) {
-        const band = Math.floor(((k >> 1) / rays) * (this.bands * 0.6));
-        const extra = k % 2 === 0 ? this.spectrum[band] * amp * s * 0.03 : 0;
-        const rr = k % 2 === 0 ? outer + extra : inner;
-        const a = (k / (rays * 2)) * Math.PI * 2;
-        const px = Math.cos(a) * rr;
-        const py = Math.sin(a) * rr;
-        if (k === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
+      // Thinking: a comet running round the ring.
+      const busy = ["thinking", "connecting", "waiting", "initializing"].includes(this.mode);
+      if (busy && ctx.createConicGradient) {
+        const head = still ? -Math.PI / 2 : this.comet;
+        const tail = 1.4;
+        const grad = ctx.createConicGradient(head - tail, cx, cy);
+        grad.addColorStop(0, rgba(c2, 0));
+        grad.addColorStop(tail / (Math.PI * 2), rgba(lerpColor(c2, [255, 255, 255], 0.5), 0.95));
+        grad.addColorStop(tail / (Math.PI * 2) + 0.001, rgba(c2, 0));
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = Math.max(2, s * 0.008);
+        ctx.beginPath();
+        ctx.arc(cx, cy, ringR - s * 0.02, head - tail, head);
+        ctx.stroke();
       }
-      ctx.closePath();
-      const fill = ctx.createRadialGradient(0, 0, inner * 0.2, 0, 0, outer);
-      fill.addColorStop(0, rgba(lerpColor([255, 255, 255], [255, 196, 92], mix), 1));
-      fill.addColorStop(1, rgba(ray, 1));
-      ctx.fillStyle = fill;
-      ctx.shadowColor = rgba(ray, 0.6);
-      ctx.shadowBlur = s * (0.03 + lvl * 0.05);
-      ctx.fill();
+
+      // The liquid blob: two offset layers blended additively.
+      const drawBlob = (scale, offset, alpha, colorA, colorB) => {
+        const n = 90;
+        const pts = [];
+        for (let i = 0; i < n; i++) {
+          const a = (i / n) * Math.PI * 2;
+          const wobble =
+            Math.sin(a * 3 + p * 1.3 + offset) * 0.022 +
+            Math.sin(a * 5 - p * 0.9 + offset * 2) * 0.014 +
+            Math.sin(a * 2 + p * 0.6) * 0.018;
+          const r = base * scale * (1 + wobble * (0.6 + lvl * 1.6) + this.bandAt(a) * amp * 0.16);
+          pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
+        }
+        ctx.beginPath();
+        for (let i = 0; i <= n; i++) {
+          const [x0, y0] = pts[i % n];
+          const [x1, y1] = pts[(i + 1) % n];
+          const mx = (x0 + x1) / 2;
+          const my = (y0 + y1) / 2;
+          if (i === 0) ctx.moveTo(mx, my);
+          else ctx.quadraticCurveTo(x0, y0, mx, my);
+        }
+        ctx.closePath();
+        const ang = p * 0.5 + offset;
+        const gx = Math.cos(ang) * base;
+        const gy = Math.sin(ang) * base;
+        const fill = ctx.createLinearGradient(cx - gx, cy - gy, cx + gx, cy + gy);
+        fill.addColorStop(0, rgba(colorA, alpha));
+        fill.addColorStop(1, rgba(colorB, alpha));
+        ctx.fillStyle = fill;
+        ctx.fill();
+      };
+
+      ctx.save();
+      ctx.shadowColor = rgba(c1, 0.7);
+      ctx.shadowBlur = s * (0.06 + lvl * 0.08);
+      drawBlob(1, 0, 1, c1, c2);
+      ctx.restore();
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      drawBlob(0.84, 2.1, 0.32, c2, c1);
       ctx.restore();
 
-      // Core: deep flag-blue disc with a fine snow rim.
-      const coreR = inner * 0.78;
-      const core = ctx.createRadialGradient(cx, cy - coreR * 0.3, coreR * 0.1, cx, cy, coreR);
-      core.addColorStop(0, rgba(lerpColor([22, 74, 170], [165, 14, 45], mix), 1));
-      core.addColorStop(1, rgba(lerpColor([0, 40, 110], [90, 8, 30], mix), 1));
+      // Glass highlight and a soft dark core for depth.
+      const hl = ctx.createRadialGradient(
+        cx - base * 0.35, cy - base * 0.45, 0, cx - base * 0.35, cy - base * 0.45, base * 0.9,
+      );
+      hl.addColorStop(0, "rgba(255,255,255,0.3)");
+      hl.addColorStop(0.35, "rgba(255,255,255,0.05)");
+      hl.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.fillStyle = hl;
+      ctx.beginPath();
+      ctx.arc(cx, cy, base * 0.98, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Edge shading: darker towards the rim, lower right, so it reads as a sphere.
+      const core = ctx.createRadialGradient(
+        cx - base * 0.2, cy - base * 0.25, base * 0.35, cx, cy, base * 1.05,
+      );
+      core.addColorStop(0, "rgba(4,5,11,0)");
+      core.addColorStop(1, "rgba(4,5,11,0.45)");
       ctx.fillStyle = core;
       ctx.beginPath();
-      ctx.arc(cx, cy, coreR, 0, Math.PI * 2);
+      ctx.arc(cx, cy, base, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = "rgba(244,241,234,0.55)";
-      ctx.lineWidth = Math.max(1, s * 0.004);
-      ctx.stroke();
-
-      // A crescent moon rests in the core while the agent is not speaking.
-      const moon = 1 - mix;
-      if (moon > 0.02) {
-        // Horns up, as on the flag: a disc minus a smaller disc shifted upwards.
-        const mr = coreR * 0.42;
-        const my = cy + mr * 0.15;
-        ctx.save();
-        ctx.globalAlpha = moon;
-        ctx.beginPath();
-        ctx.arc(cx, my, mr, 0, Math.PI * 2);
-        ctx.clip();
-        ctx.beginPath();
-        ctx.arc(cx, my, mr, 0, Math.PI * 2);
-        ctx.arc(cx, my - mr * 0.5, mr * 0.92, 0, Math.PI * 2);
-        ctx.fillStyle = "#f4f1ea";
-        ctx.fill("evenodd");
-        ctx.restore();
-      }
     }
   }
 
@@ -871,6 +898,14 @@
   window.addEventListener("pagehide", () => {
     call?.room?.disconnect();
   });
+
+  // The AWS wake page (wake/lambda_function.py) forwards here with #code=<access code>. The
+  // fragment never reaches the server; drop it from the address bar once read.
+  const codeFromWake = new URLSearchParams(location.hash.slice(1)).get("code");
+  if (codeFromWake) {
+    ui.accessInput.value = codeFromWake;
+    history.replaceState(null, "", location.pathname + location.search);
+  }
 
   setConn("offline");
   setStatus("idle");

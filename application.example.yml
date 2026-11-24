@@ -51,6 +51,10 @@ web:
   # Encrypt certificate for it, e.g. my-voice.duckdns.org or 203-0-113-7.sslip.io. Required by
   # scripts/deploy_oracle.sh; not used when running locally.
   public_domain:
+  # Comma-separated URLs that must all answer 200 for GET /api/ready (the AWS wake page waits
+  # for it). Empty = always ready. docker/compose.oracle.yml sets the agent's and the model
+  # server's health URLs; leave it empty here.
+  ready_urls:
 
 # --- Model server (GPU) -----------------------------------------------------------------
 model_server:

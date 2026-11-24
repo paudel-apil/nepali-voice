@@ -11,6 +11,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Annotated
 
+import httpx
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -90,6 +91,18 @@ def create_app() -> FastAPI:
     @app.get("/api/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.get("/api/ready", responses={503: {"description": "agent or models not ready yet"}})
+    async def ready(settings: Settings) -> JSONResponse:
+        async with httpx.AsyncClient(timeout=3) as client:
+            for url in settings.ready_urls:
+                try:
+                    ok = (await client.get(url)).status_code == 200
+                except httpx.HTTPError:
+                    ok = False
+                if not ok:
+                    return _error(503, "not_ready", f"{url} is not ready")
+        return JSONResponse({"ready": True}, headers={"Cache-Control": "no-store"})
 
     @app.get("/api/config")
     async def config(settings: Settings) -> ConfigResponse:

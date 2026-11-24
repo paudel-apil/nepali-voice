@@ -753,6 +753,24 @@ ssh ubuntu@<vm-ip> 'cd /srv/nepali_voice && docker compose -f docker/compose.ora
 - **Caddy security policy.** The CSP only allows same-origin scripts, jsDelivr and Google Fonts, with no inline `<script>`/`<style>` (see [Call page look](#call-page-look)).
 - **CPU weights, not caps.** LiveKit's worker measures its load against its cgroup's `cpu.max`. With a `cpus:` quota it hits its 0.7 `load_threshold` early and refuses calls. `compose.oracle.yml` therefore uses `cpu_shares` (agent 2048, models 512), so the agent wins under contention.
 
+### On-demand on AWS EC2 (wake page + auto-stop)
+
+The same stack runs on an AWS EC2 VM (Free plan credit; `m7i-flex.large`, 2 vCPU / 8 GB, Ubuntu 24.04 x86, 30 GB gp3, an Elastic IP, and a security group allowing SSH from your IP plus HTTP/HTTPS). Set it up with the steps above: `provision_oracle.sh` and `deploy_oracle.sh` work unchanged on amd64, and the security group takes the place of the VCN rules. Use `<elastic-ip-with-dashes>.sslip.io` as `web.public_domain`.
+
+EC2 bills by the hour, so the VM only runs while it is used:
+
+- **Wake page** (`wake/lambda_function.py`): an AWS Lambda with a public Function URL. It asks for the access code, starts the VM, waits until the call page's `GET /api/ready` answers 200, then forwards to the call page with the code filled in. A cold start takes about 1–2 minutes. `/api/ready` (`web.ready_urls`) needs both the agent's worker health on `:8081` (200 once registered with LiveKit) and the model server's `/v1/health` (200 once loaded): after a reboot Docker starts all containers at once, so `depends_on` ordering does not apply and neither implies the other. Measured: about 30 s from the wake request to the server running, plus the model load.
+- **Auto-stop** (`scripts/idle_stop.sh`, run every minute by a systemd timer): powers the VM off after 15 idle minutes. Activity means a call in progress (the agent's `/worker` `active_jobs`), an SSH login, or a deploy running. Booting resets the clock. EC2's default shutdown behaviour, *stop*, turns the poweroff into a stopped instance; `deploy_wake.sh` refuses to continue if it is set to *terminate*.
+
+Setup, once:
+
+1. Deploy the stack with `scripts/deploy_oracle.sh <host>`.
+2. Turn on auto-stop: `ssh <host> 'sudo bash /srv/nepali_voice/scripts/install_autostop.sh'` (optional argument: idle minutes).
+3. In the AWS console, open **CloudShell** in the VM's region, upload `scripts/deploy_wake.sh` and `wake/lambda_function.py` (Actions → Upload file), and run `bash deploy_wake.sh <instance-id> https://<public_domain>`. It asks for the access code (stored only as a SHA-256 hash), creates an IAM role allowed to start only that instance, and prints the wake page URL. Re-run it to update the code or the access code.
+4. Bookmark the wake page URL and use it instead of the call page's address.
+
+Turn auto-stop off with `sudo systemctl disable --now nepali-voice-idle.timer`; watch it with `journalctl -u nepali-voice-idle -f`. A stopped VM still pays for its disk and Elastic IP (a few dollars a month).
+
 ## Troubleshooting
 
 | Symptom | Likely cause and fix |

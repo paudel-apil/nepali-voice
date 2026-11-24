@@ -4,30 +4,48 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#050d2b">
+  <meta name="theme-color" content="#04050b">
   <meta name="description" content="नेपालीमा कुरा गर्ने आवाज सहायक · A voice agent that speaks Nepali">
   <title>आवाज · Nepali Voice Agent</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 40'%3E%3Cpath d='M3 2 L29 19 H13 L29 38 H3 Z' fill='%23DC143C' stroke='%23003893' stroke-width='3' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23ff2e55'/%3E%3Cstop offset='1' stop-color='%233d6bff'/%3E%3C/linearGradient%3E%3C/defs%3E%3Ccircle cx='16' cy='16' r='15' fill='url(%23g)'/%3E%3Cpath d='M9 16h2M13 11v10M17 8v16M21 12v8M25 15v2' stroke='%23fff' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;500;600;700&family=Rozha+One&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anek+Devanagari:wdth,wght@75..125,300..800&family=Space+Grotesk:wght@400;500;600&display=swap">
   <link rel="stylesheet" href="styles.css">
+  <!-- three.js for the 3D background (bg3d.js imports this exact URL); pinned by hash. -->
+  <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js"
+        integrity="sha384-IDC7sAMAIMB/TZ6dgKKPPAKZ2bXXXP8+FBMBC8cU319eBhKITx+PaalhfDkDNH28"
+        crossorigin="anonymous">
 </head>
 <body data-state="idle">
   <a class="skip-link" href="#call-btn">कलमा जानुहोस् · Skip to call</a>
-  <div class="dhaka-band" aria-hidden="true"></div>
 
-  <header class="masthead">
+  <!-- Ambient light: three blurred blobs whose mix follows body[data-state]. -->
+  <div class="aurora" aria-hidden="true">
+    <i class="blob blob-blue"></i>
+    <i class="blob blob-violet"></i>
+    <i class="blob blob-crimson"></i>
+    <canvas id="bg3d" class="bg3d"></canvas>
+    <div class="vignette"></div>
+    <div class="grain"></div>
+  </div>
+
+  <header class="topbar">
     <div class="brand">
-      <svg class="brand-mark" viewBox="0 0 32 40" aria-hidden="true">
-        <path d="M3 2 L29 19 H13 L29 38 H3 Z" fill="#DC143C" stroke="#003893" stroke-width="3"
-              stroke-linejoin="round"/>
-        <circle cx="9.5" cy="13" r="2.2" fill="#F4F1EA"/>
-        <circle cx="10" cy="30" r="2.8" fill="#F4F1EA"/>
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+        <defs>
+          <linearGradient id="brand-g" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#ff2e55"/>
+            <stop offset="1" stop-color="#3d6bff"/>
+          </linearGradient>
+        </defs>
+        <circle cx="16" cy="16" r="15" fill="url(#brand-g)"/>
+        <path d="M9 16h2M13 11v10M17 8v16M21 12v8M25 15v2" stroke="#fff" stroke-width="2.4"
+              stroke-linecap="round"/>
       </svg>
       <div class="brand-text">
         <span class="brand-name">आवाज</span>
-        <span class="brand-sub" lang="en">Nepali voice agent</span>
+        <span class="brand-sub" lang="en">Nepali Voice AI</span>
       </div>
     </div>
     <div class="conn" aria-hidden="true">
@@ -36,69 +54,86 @@
     </div>
   </header>
 
-  <main class="stage">
-    <section class="call" aria-labelledby="call-title">
+  <main class="app">
+    <section class="stage" aria-labelledby="call-title">
       <h1 id="call-title" class="visually-hidden">नेपाली आवाज सहायकसँग कुरा गर्नुहोस् · Talk to the Nepali voice agent</h1>
 
       <div class="orb-wrap">
         <canvas id="orb" class="orb" aria-hidden="true"></canvas>
-        <div class="timer" id="timer" aria-hidden="true">00:00</div>
       </div>
 
-      <div class="status" id="status" role="status" aria-live="polite" aria-atomic="true">
-        <span class="status-ne" id="status-ne">तयार</span>
-        <span class="status-en" id="status-en" lang="en">Ready</span>
-      </div>
-
-      <fieldset class="voice" id="voice-picker">
-        <legend>आवाज <span lang="en">· Voice</span></legend>
-        <div class="voice-options">
-          <label class="voice-option">
-            <input type="radio" name="voice" value="female" checked>
-            <span class="voice-chip">महिला <span lang="en">Female</span></span>
-          </label>
-          <label class="voice-option">
-            <input type="radio" name="voice" value="male">
-            <span class="voice-chip">पुरुष <span lang="en">Male</span></span>
-          </label>
+      <div class="status-block">
+        <div class="status" id="status" role="status" aria-live="polite" aria-atomic="true">
+          <span class="status-ne" id="status-ne">तयार</span>
+          <span class="status-en" id="status-en" lang="en">Ready</span>
         </div>
-      </fieldset>
+        <div class="timer" aria-hidden="true">
+          <span class="timer-dot"></span>
+          <span id="timer">00:00</span>
+        </div>
+      </div>
 
-      <form class="access" id="access-form" hidden autocomplete="off">
-        <label for="access-code">
-          पासकोड <span lang="en">· Access code</span>
-        </label>
-        <input id="access-code" name="access_code" type="password" autocomplete="off"
-               spellcheck="false" maxlength="256" required>
-      </form>
+      <div class="dock">
+        <fieldset class="voice" id="voice-picker">
+          <legend>आवाज <span lang="en">· Voice</span></legend>
+          <div class="voice-options">
+            <label class="voice-option">
+              <input type="radio" name="voice" value="female" checked>
+              <span class="voice-chip">महिला <span lang="en">Female</span></span>
+            </label>
+            <label class="voice-option">
+              <input type="radio" name="voice" value="male">
+              <span class="voice-chip">पुरुष <span lang="en">Male</span></span>
+            </label>
+          </div>
+        </fieldset>
 
-      <div class="controls">
-        <button type="button" class="btn-round btn-mute" id="mute-btn" hidden data-muted="false"
-                aria-keyshortcuts="M">
-          <svg viewBox="0 0 24 24" aria-hidden="true" class="icon icon-mic">
-            <rect x="9" y="3" width="6" height="11" rx="3"/>
-            <path d="M5 11a7 7 0 0 0 14 0M12 18v3M8.5 21h7"/>
-          </svg>
-          <svg viewBox="0 0 24 24" aria-hidden="true" class="icon icon-mic-off">
-            <rect x="9" y="3" width="6" height="11" rx="3"/>
-            <path d="M5 11a7 7 0 0 0 14 0M12 18v3M8.5 21h7M3 3l18 18"/>
-          </svg>
-          <span class="btn-label"><span id="mute-ne">माइक बन्द</span><span lang="en" id="mute-en">Mute</span></span>
-        </button>
+        <form class="access" id="access-form" hidden autocomplete="off">
+          <label for="access-code">पासकोड <span lang="en">· Access code</span></label>
+          <div class="access-field">
+            <svg viewBox="0 0 24 24" aria-hidden="true" class="icon">
+              <rect x="5" y="10.5" width="14" height="10" rx="2.5"/>
+              <path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>
+            </svg>
+            <input id="access-code" name="access_code" type="password" autocomplete="off"
+                   spellcheck="false" maxlength="256" required>
+          </div>
+        </form>
 
-        <button type="button" class="btn-call" id="call-btn">
-          <svg viewBox="0 0 24 24" aria-hidden="true" class="icon">
-            <path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z"/>
-          </svg>
-          <span class="btn-label"><span>कल गर्नुहोस्</span><span lang="en">Start call</span></span>
-        </button>
+        <div class="controls">
+          <button type="button" class="btn-round btn-mute" id="mute-btn" hidden data-muted="false"
+                  aria-keyshortcuts="M">
+            <span class="btn-face">
+              <svg viewBox="0 0 24 24" aria-hidden="true" class="icon icon-mic">
+                <rect x="9" y="3" width="6" height="11" rx="3"/>
+                <path d="M5 11a7 7 0 0 0 14 0M12 18v3M8.5 21h7"/>
+              </svg>
+              <svg viewBox="0 0 24 24" aria-hidden="true" class="icon icon-mic-off">
+                <rect x="9" y="3" width="6" height="11" rx="3"/>
+                <path d="M5 11a7 7 0 0 0 14 0M12 18v3M8.5 21h7M3 3l18 18"/>
+              </svg>
+            </span>
+            <span class="btn-caption"><span id="mute-ne">माइक बन्द</span><span lang="en" id="mute-en">Mute</span></span>
+          </button>
 
-        <button type="button" class="btn-round btn-end" id="end-btn" hidden>
-          <svg viewBox="0 0 24 24" aria-hidden="true" class="icon">
-            <path d="M12 9c-1.6 0-3.15.25-4.6.72v3.1c0 .4-.23.74-.56.9-.98.49-1.87 1.12-2.66 1.85a1 1 0 0 1-1.41-.02L.29 13.07a1 1 0 0 1 0-1.41C3.34 8.77 7.46 7 12 7s8.66 1.77 11.71 4.66a1 1 0 0 1 0 1.41l-2.48 2.48a1 1 0 0 1-1.41.02 11.3 11.3 0 0 0-2.67-1.85 1 1 0 0 1-.56-.9v-3.1A14.9 14.9 0 0 0 12 9z"/>
-          </svg>
-          <span class="btn-label"><span>कल राख्नुहोस्</span><span lang="en">End call</span></span>
-        </button>
+          <button type="button" class="btn-call" id="call-btn">
+            <span class="btn-call-icon">
+              <svg viewBox="0 0 24 24" aria-hidden="true" class="icon">
+                <path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z"/>
+              </svg>
+            </span>
+            <span class="btn-call-label"><span>कल गर्नुहोस्</span><span lang="en">Start call</span></span>
+          </button>
+
+          <button type="button" class="btn-round btn-end" id="end-btn" hidden>
+            <span class="btn-face">
+              <svg viewBox="0 0 24 24" aria-hidden="true" class="icon">
+                <path d="M12 9c-1.6 0-3.15.25-4.6.72v3.1c0 .4-.23.74-.56.9-.98.49-1.87 1.12-2.66 1.85a1 1 0 0 1-1.41-.02L.29 13.07a1 1 0 0 1 0-1.41C3.34 8.77 7.46 7 12 7s8.66 1.77 11.71 4.66a1 1 0 0 1 0 1.41l-2.48 2.48a1 1 0 0 1-1.41.02 11.3 11.3 0 0 0-2.67-1.85 1 1 0 0 1-.56-.9v-3.1A14.9 14.9 0 0 0 12 9z"/>
+              </svg>
+            </span>
+            <span class="btn-caption"><span>कल राख्नुहोस्</span><span lang="en">End call</span></span>
+          </button>
+        </div>
       </div>
 
       <button type="button" class="btn-unlock" id="audio-unlock" hidden>
@@ -109,23 +144,41 @@
       </button>
 
       <div class="alert" id="alert" role="alert" hidden>
-        <p class="alert-ne" id="alert-ne"></p>
-        <p class="alert-en" id="alert-en" lang="en"></p>
+        <svg viewBox="0 0 24 24" aria-hidden="true" class="icon">
+          <circle cx="12" cy="12" r="9"/>
+          <path d="M12 7.5v5.5M12 16.5v.01"/>
+        </svg>
+        <div>
+          <p class="alert-ne" id="alert-ne"></p>
+          <p class="alert-en" id="alert-en" lang="en"></p>
+        </div>
       </div>
 
       <p class="hint" id="hint">
-        हेडफोन लगाउनुहोस्, अनि नेपालीमा बोल्नुहोस्।
-        <span lang="en">Headphones recommended. Speak Nepali; you can interrupt anytime.</span>
+        <svg viewBox="0 0 24 24" aria-hidden="true" class="icon">
+          <path d="M4 15v-3a8 8 0 0 1 16 0v3"/>
+          <rect x="3" y="14" width="4.5" height="7" rx="1.8"/>
+          <rect x="16.5" y="14" width="4.5" height="7" rx="1.8"/>
+        </svg>
+        <span>
+          हेडफोन लगाउनुहोस्, अनि नेपालीमा बोल्नुहोस्।
+          <span lang="en">Headphones recommended. Speak Nepali; interrupt anytime.</span>
+        </span>
       </p>
     </section>
 
     <aside class="transcript" aria-labelledby="transcript-title">
       <header class="transcript-head">
         <h2 id="transcript-title">कुराकानी <span lang="en">Transcript</span></h2>
+        <span class="live-tag" lang="en" aria-hidden="true">Live</span>
       </header>
       <ol class="log" id="log">
         <li class="log-empty" id="log-empty">
-          कुराकानी यहाँ देखिनेछ।
+          <svg viewBox="0 0 24 24" aria-hidden="true" class="icon">
+            <path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-4.5 3.5V17H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/>
+            <path d="M8 10h8M8 13h5"/>
+          </svg>
+          <span>कुराकानी यहाँ देखिनेछ।</span>
           <span lang="en">Your conversation will appear here.</span>
         </li>
       </ol>
@@ -133,47 +186,6 @@
       <div class="visually-hidden" id="sr-log" aria-live="polite" aria-relevant="additions"></div>
     </aside>
   </main>
-
-  <div class="himalaya" aria-hidden="true">
-    <svg viewBox="0 0 1440 320" preserveAspectRatio="xMidYMax slice">
-      <defs>
-        <linearGradient id="snowline" gradientUnits="userSpaceOnUse" x1="0" y1="30" x2="0" y2="320">
-          <stop offset="0" stop-color="#ECEFF7"/>
-          <stop offset="0.13" stop-color="#C9D3EA"/>
-          <stop offset="0.3" stop-color="#3B5A9E"/>
-          <stop offset="1" stop-color="#1A3576"/>
-        </linearGradient>
-        <linearGradient id="midrange" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stop-color="#14296A"/>
-          <stop offset="1" stop-color="#0B1A4D"/>
-        </linearGradient>
-      </defs>
-      <path class="range range-far" fill="url(#snowline)"
-            d="M0 230 L80 190 L140 205 L220 140 L270 165 L330 108 L380 150 L430 124 L520 52 L560 94
-               L600 80 L660 134 L720 100 L760 118 L818 44 L834 72 L850 36 L900 110 L960 88 L1030 140
-               L1100 92 L1160 128 L1232 78 L1300 138 L1370 116 L1440 158 V320 H0 Z"/>
-      <path class="range range-mid" fill="url(#midrange)"
-            d="M0 250 L90 214 L170 236 L260 196 L350 232 L450 200 L540 238 L640 206 L720 226
-               L800 192 L900 234 L1000 204 L1090 232 L1180 198 L1280 230 L1360 210 L1440 226 V320 H0 Z"/>
-      <path class="prayer-line" d="M560 268 Q710 246 860 262" fill="none" stroke="#F4F1EA"
-            stroke-opacity=".35" stroke-width="1"/>
-      <g class="prayer-flags">
-        <rect x="580" y="263.5" width="12" height="9" fill="#2F6BD6"/>
-        <rect x="606" y="260.5" width="12" height="9" fill="#F4F1EA"/>
-        <rect x="632" y="258.1" width="12" height="9" fill="#DC143C"/>
-        <rect x="658" y="256.3" width="12" height="9" fill="#2E9E5B"/>
-        <rect x="684" y="255.1" width="12" height="9" fill="#F2B134"/>
-        <rect x="710" y="254.4" width="12" height="9" fill="#2F6BD6"/>
-        <rect x="736" y="254.3" width="12" height="9" fill="#F4F1EA"/>
-        <rect x="762" y="254.8" width="12" height="9" fill="#DC143C"/>
-        <rect x="788" y="255.8" width="12" height="9" fill="#2E9E5B"/>
-        <rect x="814" y="257.4" width="12" height="9" fill="#F2B134"/>
-      </g>
-      <path class="range range-near" fill="#050d2b"
-            d="M0 288 C120 262 220 270 330 282 C450 296 560 262 700 272 C820 281 900 300 1040 284
-               C1160 270 1280 266 1440 284 V320 H0 Z"/>
-    </svg>
-  </div>
 
   <footer class="foot">
     <span lang="en">Nepali ASR · Matcha-TTS · Groq · LiveKit</span>
@@ -184,5 +196,6 @@
           integrity="sha384-HkA7rQNo8H04l1p4zoXX1Cy+h9YoYp8LvKt4vfMFhv4KFk07UkrNwIUnyBum8Pw6"
           crossorigin="anonymous"></script>
   <script src="app.js"></script>
+  <script type="module" src="bg3d.js"></script>
 </body>
 </html>
