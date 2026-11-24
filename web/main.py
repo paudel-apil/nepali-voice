@@ -11,6 +11,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Annotated
 
+import httpx
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -90,6 +91,19 @@ def create_app() -> FastAPI:
     @app.get("/api/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.get("/api/ready", responses={503: {"description": "agent not registered yet"}})
+    async def ready(settings: Settings) -> JSONResponse:
+        url = settings.web_agent_health_url
+        if url:
+            try:
+                async with httpx.AsyncClient(timeout=3) as client:
+                    ok = (await client.get(url)).status_code == 200
+            except httpx.HTTPError:
+                ok = False
+            if not ok:
+                return _error(503, "agent_not_ready", "the agent is not registered with LiveKit")
+        return JSONResponse({"ready": True}, headers={"Cache-Control": "no-store"})
 
     @app.get("/api/config")
     async def config(settings: Settings) -> ConfigResponse:

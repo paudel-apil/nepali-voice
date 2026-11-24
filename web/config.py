@@ -27,6 +27,10 @@ class WebSettings(BaseSettings):
     web_access_code: str | None = None
     # Public hostname for the Oracle deployment; read by scripts/deploy_oracle.sh for Caddy.
     web_public_domain: str | None = None
+    # The agent worker's health URL (200 once it is registered with LiveKit, which it does only
+    # after the model server is healthy). When set, GET /api/ready reports it; the AWS wake page
+    # waits for it. Set by docker/compose.oracle.yml; unset means always ready.
+    web_agent_health_url: str | None = None
 
     @field_validator("web_access_code", mode="before")
     @classmethod

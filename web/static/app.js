@@ -872,6 +872,14 @@
     call?.room?.disconnect();
   });
 
+  // The AWS wake page (wake/lambda_function.py) forwards here with #code=<access code>. The
+  // fragment never reaches the server; drop it from the address bar once read.
+  const codeFromWake = new URLSearchParams(location.hash.slice(1)).get("code");
+  if (codeFromWake) {
+    ui.accessInput.value = codeFromWake;
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+
   setConn("offline");
   setStatus("idle");
   restoreVoice();

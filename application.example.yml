@@ -51,6 +51,9 @@ web:
   # Encrypt certificate for it, e.g. my-voice.duckdns.org or 203-0-113-7.sslip.io. Required by
   # scripts/deploy_oracle.sh; not used when running locally.
   public_domain:
+  # Agent worker health URL for GET /api/ready (the AWS wake page waits for it). Empty = always
+  # ready. docker/compose.oracle.yml sets it to http://agent:8081/; leave it empty here.
+  agent_health_url:
 
 # --- Model server (GPU) -----------------------------------------------------------------
 model_server:

@@ -15,7 +15,7 @@ Nepali phone/browser voice agent built from three processes (the third is option
 
 **`agent/` and `web/` must never import torch, NeMo or Matcha.** Their Docker images install only their own extra.
 
-Deployment: `docker/docker-compose.yml` is the GPU-box stack. `docker/compose.oracle.yml` runs everything, plus Caddy, on one CPU-only Oracle Always Free arm64 VM. The provision and deploy scripts, firewall and Caddy details are covered in README → Deploying without your PC.
+Deployment: `docker/docker-compose.yml` is the GPU-box stack. The live deployment is the same Oracle stack on an on-demand AWS EC2 VM: `wake/lambda_function.py` (a Lambda deployed from CloudShell by `scripts/deploy_wake.sh`) starts it and waits for the call page's `/api/ready`, and `scripts/idle_stop.sh` powers it off when idle (README → On-demand on AWS EC2). `docker/compose.oracle.yml` runs everything, plus Caddy, on one CPU-only Oracle Always Free arm64 VM. The provision and deploy scripts, firewall and Caddy details are covered in README → Deploying without your PC.
 
 The layout follows the user's global backend structure. There is no DB, so `db/`, `repositories/` and `alembic/` are intentionally absent.
 
