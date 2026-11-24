@@ -25,6 +25,10 @@
 		# wss:/https: at whatever livekit.url says (LiveKit Cloud by default).
 		Content-Security-Policy "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; media-src 'self' blob: mediastream:; connect-src 'self' wss: https:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 		-Server
+		# Revalidate every time (ETag/Last-Modified make that a cheap 304). Without it browsers
+		# guess a freshness lifetime from Last-Modified and keep showing an old page for days
+		# after a deploy. "?" keeps the app's own header (no-store on /api/token).
+		?Cache-Control "no-cache"
 	}
 
 	reverse_proxy web:8080
