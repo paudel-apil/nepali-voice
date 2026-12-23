@@ -228,11 +228,16 @@ git clone https://github.com/paudel-apil/nepali-voice.git
 cd nepali-voice
 ```
 
-The repository is private, so you need access to it and to be logged in to GitHub (for example with `gh auth login`).
+The repository is public, so no GitHub login is needed.
 
 ### Step 5: Put the model files in place
 
-The weights are too large for git, so copy them in yourself:
+The fine-tuned weights are too large for git, so they are not in this repository:
+
+- **ASR:** not published yet. The model server needs this file to start.
+- **TTS:** training checkpoints are on [Hugging Face](https://huggingface.co/paudelapil), but there is no packaged release yet. This version of the code expects a 2-speaker Matcha-TTS checkpoint (speaker 0 female, 1 male).
+
+Once you have both files, put them here:
 
 ```
 nepali-voice/
@@ -866,3 +871,15 @@ Calls are capped at `agent.max_call_duration_s`, and a public page needs `web.ac
 
 ## License
 
+No license has been chosen for this repository yet. Until a `LICENSE` file is added, all rights are reserved: you can read the code and fork it on GitHub, but ask the author before you reuse or redistribute it.
+
+The third-party parts keep their own licenses:
+
+| Component | License |
+|---|---|
+| [Matcha-TTS](https://github.com/shivammehta25/Matcha-TTS) | MIT |
+| [HiFi-GAN](https://github.com/jik876/hifi-gan) | MIT |
+| [AI4Bharat's NeMo fork](https://github.com/AI4Bharat/NeMo) | Apache-2.0 |
+| [AI4Bharat IndicConformer (Nepali)](https://huggingface.co/ai4bharat/indicconformer_stt_ne_hybrid_ctc_rnnt_large), the base ASR model | MIT |
+
+Check these, and the licenses of the training datasets, before any commercial use.
