@@ -2,7 +2,7 @@
 
 Have a natural spoken conversation in Nepali with an LLM, from a browser call page, a phone number, or your own microphone.
 
-This project connects a custom Nepali ASR model and a custom Nepali TTS model to an LLM served by [Groq](https://groq.com) (free tier) through [LiveKit Agents](https://docs.livekit.io/agents/). It runs on your GPU machine, or 24/7 on a free Oracle Cloud VM without your PC.
+This project connects a custom Nepali ASR model and a custom Nepali TTS model to an LLM served by [Groq](https://groq.com) (free tier) through [LiveKit Agents](https://docs.livekit.io/agents/). It runs on your GPU machine, or without your PC on an AWS EC2 VM that starts on demand and stops when idle.
 
 ```
  Browser call page (web/, https)          Caller's phone
@@ -25,7 +25,7 @@ This project connects a custom Nepali ASR model and a custom Nepali TTS model to
                  IndicConformer ASR · Matcha-TTS + HiFi-GAN
 ```
 
-> **Status (2026-11-21).** Verified on the dev machine: unit tests, the GPU TTS→ASR test, the CPU Docker image (TTS→ASR CER 1.3 %), and a real end-to-end browser call (call page → LiveKit Cloud → agent → models). **Not yet tried on a real Oracle VM**: the arm64 build, `provision_oracle.sh`, `deploy_oracle.sh` and the HTTPS certificate. The phone route via a Nepali SIM is researched but not yet tested. Open issues from QA are listed under [Known limitations](#known-limitations).
+> **Status (2026-12-23).** Live on AWS EC2 (`m7i-flex.large`, CPU only) since 2026-11-24, with HTTPS, the wake page and auto-stop. Also verified on the dev machine: unit tests, the GPU TTS→ASR test, the CPU Docker image (TTS→ASR CER 1.3 %), and a real end-to-end browser call (call page → LiveKit Cloud → agent → models). The phone route via a Nepali SIM is researched but not yet tested. Open issues from QA are listed under [Known limitations](#known-limitations).
 
 ---
 
@@ -43,7 +43,7 @@ This project connects a custom Nepali ASR model and a custom Nepali TTS model to
 10. [Testing](#testing)
 11. [Customization](#customization)
 12. [Latency](#latency)
-13. [Deployment](#deployment) (Docker, split machines, **Oracle Cloud Always Free**)
+13. [Deployment](#deployment) (Docker, split machines, **AWS EC2**)
 14. [Troubleshooting](#troubleshooting)
 15. [Known limitations](#known-limitations)
 16. [Roadmap](#roadmap)
@@ -81,9 +81,9 @@ Then open **http://localhost:8080**, press **कल गर्नुहोस् 
 | Check the models work | `scripts/smoke_tts.sh "नमस्ते"` (synthesizes, transcribes back, plays) |
 | Check a CPU is fast enough | `uv run python scripts/bench_models.py` |
 | Phone call | terminals 1 + 2, then see [Phone calls from Nepal](#phone-calls-from-nepal) |
-| Run it 24/7 without your PC | see [Deploying without your PC](#deploying-without-your-pc-oracle-cloud-always-free) |
+| Run it without your PC | see [Deploying without your PC](#deploying-without-your-pc-aws-ec2) |
 
-Stop each process with `Ctrl+C`. **Only one agent worker should be registered with your LiveKit project at a time.** If the Oracle VM is running, stop the local `agent dev`, or calls may go to your PC.
+Stop each process with `Ctrl+C`. **Only one agent worker should be registered with your LiveKit project at a time.** If the AWS VM is running, stop the local `agent dev`, or calls may go to your PC.
 
 ## Features
 
@@ -94,7 +94,7 @@ Stop each process with `Ctrl+C`. **Only one agent worker should be registered wi
 - Barge-in: the caller can interrupt, and the agent stops speaking.
 - Speculative response generation (`preemptive_generation`) to hide LLM latency.
 - The models run in a separate service, so the agent worker stays light (no torch) and the models can live on a GPU machine or a CPU-only VM.
-- Free 24/7 hosting recipe: one Oracle Cloud Always Free ARM VM running everything, with Caddy for HTTPS.
+- Hosting without your PC: one CPU-only AWS EC2 VM running everything, with Caddy for HTTPS, a wake page that starts it and an auto-stop when idle.
 
 ## How it works
 
@@ -308,7 +308,7 @@ All configuration and secrets live in one YAML file, **`application.yml`**, in t
 |---|---|---|
 | `groq.api_key` | [Groq Console](https://console.groq.com/keys) → **Create API Key** (free; starts with `gsk_`) | Every mode (the agent's brain) |
 | `livekit.url`, `livekit.api_key`, `livekit.api_secret` | [LiveKit Cloud](https://cloud.livekit.io): create a project, then **Settings → API keys**. The URL looks like `wss://<project>.livekit.cloud`. | Browser page and phone (`dev`/`start`). Not needed for `console`. |
-| `web.access_code` | Choose one (quoted, 8+ characters) | Only when the page is reachable by others (required for the Oracle deployment) |
+| `web.access_code` | Choose one (quoted, 8+ characters) | Only when the page is reachable by others (required for the AWS deployment) |
 
 ```bash
 cp application.example.yml application.yml    # skip if application.yml already exists
@@ -401,7 +401,7 @@ What you see: a status line (connecting → listening / thinking / speaking, in 
 
 Notes:
 
-- **The microphone only works on `https://` or `http://localhost`.** To use the page from your phone or another device, put it behind HTTPS (Caddy, as in the Oracle setup, or a tunnel) and set `web.host: 0.0.0.0`.
+- **The microphone only works on `https://` or `http://localhost`.** To use the page from your phone or another device, put it behind HTTPS (Caddy, as in the AWS setup, or a tunnel) and set `web.host: 0.0.0.0`.
 - **Anyone who can open the page can start calls on your LiveKit, Groq and GPU quota.** Set `web.access_code` whenever others can reach the page; the page then asks for it. Quote it in YAML (`access_code: "0123"`, because YAML reads unquoted `0123` as the number 83, and an unquoted number is refused) and make it long, because attempts are not rate-limited.
 - The page loads `livekit-client` 2.23.0 (pinned, with an integrity hash) from jsDelivr and fonts from Google Fonts, so the browser needs internet access.
 - Alternative without the page: the [LiveKit Agents Playground](https://agents-playground.livekit.io). Sign in, pick the same project, and click **Connect**.
@@ -418,7 +418,7 @@ uv run python -m agent start                                  # worker, no auto-
 uv run python -m web                                          # call page (behind HTTPS if public)
 ```
 
-Run them under a process manager (systemd, or Docker) so they restart on failure and on boot. To run it without your PC, use the [Oracle Cloud setup](#deploying-without-your-pc-oracle-cloud-always-free).
+Run them under a process manager (systemd, or Docker) so they restart on failure and on boot. To run it without your PC, use the [AWS EC2 setup](#deploying-without-your-pc-aws-ec2).
 
 ## Phone calls from Nepal
 
@@ -455,7 +455,7 @@ Run them under a process manager (systemd, or Docker) so they restart on failure
    Don't pass `--sip-dispatch-rule-id`. The rule from step 2 lists no numbers, so it is a catch-all that already applies to every number on the project, and LiveKit refuses to attach a catch-all rule through the number API (`... is a catch all dispatch rule`). `lk number list` shows `-` in the rule column; that's expected.
 
    `lk` can use the credentials in `application.yml` instead of `lk cloud auth`: export `LIVEKIT_URL`, `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` before running it.
-4. **Test** by dialling the +1 number from any phone with the worker running (`agent dev`/`start`, or the Oracle VM). The agent should greet you in Nepali.
+4. **Test** by dialling the +1 number from any phone with the worker running (`agent dev`/`start`, or the AWS VM). The agent should greet you in Nepali.
 5. **On the Nepali SIM, turn on forwarding** of all calls:
    - Dial `**21*+1XXXXXXXXXX#`. Some networks want `**21*001XXXXXXXXXX#`.
    - Cancel with `##21#`.
@@ -479,7 +479,7 @@ Everything is configured in **`application.yml`**. The template, `application.ex
 | `livekit` | agent, web | `url`, `api_key`, `api_secret`. LiveKit project credentials. Not needed for `console`. |
 | `groq` | agent | `api_key`; `model` (default `llama-3.3-70b-versatile`); `temperature` (0.6); `max_completion_tokens` (300); `reasoning_effort` (only for reasoning models, e.g. `low`). |
 | `agent` | agent | `models_url` (default `http://localhost:9000`); `min_endpointing_delay` / `max_endpointing_delay` (0.6 / 3.0 s of silence before a turn ends); `max_call_duration_s` (900); `stt_timeout_s` / `tts_timeout_s` (10 / 15 s per request). |
-| `web` | web | `host` (`127.0.0.1`), `port` (8080); `room_prefix` (`web-`); `token_ttl_s` (900); `access_code` (optional passcode, **quoted**); `public_domain` (hostname Caddy serves in the Oracle deployment, e.g. `my-voice.duckdns.org`). |
+| `web` | web | `host` (`127.0.0.1`), `port` (8080); `room_prefix` (`web-`); `token_ttl_s` (900); `access_code` (optional passcode, **quoted**); `public_domain` (hostname Caddy serves in the AWS deployment, e.g. `203-0-113-7.sslip.io`). |
 | `model_server` | server | `device` (`cuda`/`cpu`); `asr_model_path`, `tts_ckpt_path`, `tts_vocoder_path` (relative to the project root); `asr_decoder` (`rnnt` more accurate, `ctc` faster); `tts_voice` (`female` or `male`; default `female`, used when a request names no voice, e.g. phone calls); `tts_female_speed` / `tts_male_speed` (1.2 / 1.0; 1.0 is natural, 1.2 is 20 % faster, allowed 0.5–2.0); `tts_n_timesteps` (10), `tts_temperature` (0.667); `asr_min_audio_seconds` / `asr_max_audio_seconds` (0.15 / 60); `tts_max_chars` (600); `log_level`. |
 | `shared` | all | `tts_sr` (**22050**, must match the TTS checkpoint; the server refuses to start otherwise, and the agent rejects audio with a different `X-Sample-Rate`); `models_api_key` (optional; when set, the server requires it as `X-API-Key` and the agent sends it). |
 
@@ -593,21 +593,21 @@ Model server timings (median per request, `scripts/bench_models.py`):
 | RTX 5060 Ti (GPU) | 60–100 ms | 45–110 ms |
 | 4 desktop cores (Ryzen 7 7700) | 475 ms | 185 ms |
 | 2 desktop cores / CPU Docker image | 810–940 ms | 300–345 ms |
-| Oracle A1, 2 OCPU (estimate, measure on the VM) | 1.2–2.0 s | 0.5–0.9 s |
+| AWS EC2 `m7i-flex.large`, 2 vCPU (the live VM) | 1.68 s | 470 ms |
 
 On CPU, the HiFi-GAN vocoder takes about 75 % of the TTS time. ONNX Runtime doesn't speed it up, and fewer `tts_n_timesteps` saves only about 17 %.
 
 From the end of the caller's speech to the first agent audio:
 
-| Stage | GPU | Free Oracle VM (CPU) |
+| Stage | GPU | AWS VM (CPU) |
 |---|---|---|
 | VAD endpointing (`min_endpointing_delay`) | 0.6 s | 0.6 s |
-| ASR | 0.1 s | 0.5–0.9 s |
+| ASR | 0.1 s | 0.5 s |
 | Groq first token | 0.2–0.4 s | 0.2–0.4 s |
-| TTS of the first sentence | 0.1 s | 0.5–2.0 s |
-| **Total** | **≈1.1 s** | **≈2–3.8 s** |
+| TTS of the first sentence | 0.1 s | about 1.7 s (39 characters) |
+| **Total** | **≈1.1 s** | **≈3 s** |
 
-**Decision rule** for CPU hosting: it is good enough when the median TTS time for the 39-character sentence is **at most 1.2 s** and the 3 s ASR clip **at most 0.6 s**. `scripts/bench_models.py` prints this verdict and exits 0 (OK) or 3 (too slow). It reads `agent.models_url` and `shared.models_api_key` like `smoke_tts.sh`; `MODELS_URL` and `MODELS_API_KEY` override them.
+**Decision rule** for CPU hosting: it is good enough when the median TTS time for the 39-character sentence is **at most 1.2 s** and the 3 s ASR clip **at most 0.6 s**. `scripts/bench_models.py` prints this verdict and exits 0 (OK) or 3 (too slow). The AWS VM passes on ASR but misses the TTS target. The script reads `agent.models_url` and `shared.models_api_key` like `smoke_tts.sh`; `MODELS_URL` and `MODELS_API_KEY` override them.
 
 ```bash
 uv run python scripts/bench_models.py              # against agent.models_url
@@ -653,19 +653,19 @@ docker compose -f docker/docker-compose.yml up --build
    ```
    In its `application.yml`, set `agent.models_url: http://<gpu-machine>:9000` and the same `shared.models_api_key`, then run `uv run python -m agent start`.
 
-### Deploying without your PC (Oracle Cloud Always Free)
+### Deploying without your PC (AWS EC2)
 
-Everything runs on **one free arm64 VM**: the CPU model server, the agent worker, the call page, and Caddy for HTTPS. LiveKit Cloud and Groq stay as they are.
+Everything runs on **one CPU-only EC2 VM**: the model server, the agent worker, the call page, and Caddy for HTTPS. LiveKit Cloud and Groq stay as they are.
 
-- **Cost:** $0.
-- **Speed:** a reply takes about 2–3 s on 2 Ampere cores, against about 1 s on your GPU.
-- **Why Oracle:** no free host offers an always-on GPU (comparison in [`docs/research/deployment.md`](docs/research/deployment.md)). If the CPU is too slow, the planned upgrade is a Modal GPU for the model server (see Roadmap).
+- **Cost:** EC2 bills by the hour, so the VM [starts on demand and stops when idle](#on-demand-on-aws-ec2-wake-page--auto-stop). See [Cost notes](#cost-notes).
+- **Speed:** a reply takes about 3 s on 2 vCPUs, against about 1 s on a GPU. If that is too slow, the planned upgrade is a Modal GPU for the model server (see Roadmap).
+- **File names:** `compose.oracle.yml`, `provision_oracle.sh` and `deploy_oracle.sh` were first written for Oracle Cloud and kept their names. They are what the AWS deployment uses, unchanged.
 
 The stack is `docker/compose.oracle.yml`:
 
 | Service | Image | Notes |
 |---|---|---|
-| `models` | `docker/Dockerfile.models-cpu` (torch CPU wheels, espeak-ng 1.52) | Compose network only, never published. `DEVICE=cpu`, 2 torch threads, 4 GB memory cap. Health check allows 15 minutes for the first load on ARM. |
+| `models` | `docker/Dockerfile.models-cpu` (torch CPU wheels, espeak-ng 1.52) | Compose network only, never published. `DEVICE=cpu`, 2 torch threads, 4 GB memory cap. Health check allows 15 minutes for the first load. |
 | `agent` | `docker/Dockerfile.agent` | `python -m agent start`. Starts once `models` is healthy. Gets more CPU weight than `models` instead of a hard cap, because a cap makes LiveKit think the worker is overloaded and refuse calls. |
 | `web` | `docker/Dockerfile.web` | The call page and `/api/token`. Reachable only through Caddy. |
 | `caddy` | `caddy:2` | Ports 80/443, automatic Let's Encrypt certificate for `web.public_domain`, 16 KB request-body cap, security headers (CSP, HSTS, `Permissions-Policy` allowing only the microphone). |
@@ -674,24 +674,24 @@ The stack is `docker/compose.oracle.yml`:
 - **Restarts:** containers restart on failure and after a reboot.
 - **No rate limiting:** the access code is what keeps strangers off your quota.
 
-**1. Create the Oracle account (one time).**
-- Sign up at <https://www.oracle.com/cloud/free/>. You need a **credit card**; prepaid, virtual and PIN-debit cards are refused. You are not charged as long as you stay within Always Free.
-- Choose the **home region** carefully: Always Free VMs exist only there, and it can't be changed later. Pick **India West (Mumbai), `ap-mumbai-1`**, the closest to callers in Nepal. If Mumbai has no Ampere capacity, use **India South (Hyderabad), `ap-hyderabad-1`**, then **Singapore, `ap-singapore-1`**.
+**1. Create an AWS account (one time).** Sign up at <https://aws.amazon.com/free/>. New accounts on the Free plan get credits that cover this VM for a while. Pick a region close to your callers and use it for every step below.
 
-**2. Create the VM.** In the console go to **Compute → Instances → Create instance**.
-- **Image:** Canonical Ubuntu 24.04.
-- **Shape:** Ampere → VM.Standard.A1.Flex, **2 OCPU, 12 GB** memory (the current Always Free allowance).
-- **Networking:** create a VCN with a public subnet and **assign a public IPv4 address**. Add your SSH public key.
-- **"Out of host capacity":** try another availability domain, or retry at a different time of day. Upgrading the account to Pay As You Go keeps Always Free resources free and is reported to make capacity easier to get.
+**2. Launch the VM.** In the console go to **EC2 → Instances → Launch instances**.
+- **Image:** Ubuntu Server 24.04 LTS, 64-bit (x86).
+- **Instance type:** `m7i-flex.large` (2 vCPU, 8 GB).
+- **Key pair:** create or choose one; you need it for SSH.
+- **Storage:** 30 GB gp3.
+- **Shutdown behavior** (Advanced details): keep the default, **Stop**. Auto-stop relies on it.
+- **Elastic IP:** under **EC2 → Elastic IPs**, allocate one and associate it with the instance. Without it the public IP changes every time the VM stops and starts.
 
-**3. Open ports 80 and 443 in the VCN.** Go to **Networking → Virtual cloud networks → (your VCN) → Security Lists → Default Security List → Add Ingress Rules**.
-- Add source `0.0.0.0/0`, TCP, destination port `80`, then the same for `443`.
-- Optionally add UDP `443` for HTTP/3.
-- The VM's own iptables rules are handled by the provisioning script.
+**3. Open the ports in the security group.** Inbound rules:
+- SSH (TCP `22`) from **your IP only**;
+- HTTP (TCP `80`) and HTTPS (TCP `443`) from `0.0.0.0/0`;
+- optionally UDP `443` for HTTP/3.
 
 **4. Get a hostname.** Browsers only allow the microphone over HTTPS, so the page needs a name Caddy can get a certificate for:
-- **DuckDNS** (stable name): sign in at <https://www.duckdns.org>, add a subdomain such as `my-voice`, and set its IP to the VM's public IP. The name is `my-voice.duckdns.org`.
-- **sslip.io** (no signup): for IP `203.0.113.7` the name is `203-0-113-7.sslip.io`. It changes if the IP changes.
+- **sslip.io** (no signup): for Elastic IP `203.0.113.7` the name is `203-0-113-7.sslip.io`.
+- **Your own domain or DuckDNS:** point the name at the Elastic IP.
 
 **5. Provision the VM (one time).**
 ```bash
@@ -700,7 +700,7 @@ ssh ubuntu@<vm-ip> 'sudo bash provision_oracle.sh'
 ```
 - **What it does:**
   - Installs Docker and the compose plugin.
-  - Opens 80/443 in iptables (Oracle's Ubuntu image rejects everything else).
+  - Opens 80/443 in the VM's own iptables rules.
   - Adds 4 GB of swap and turns on unattended security upgrades.
   - Creates `/srv/nepali_voice`.
 - **Re-running** is safe.
@@ -710,7 +710,7 @@ ssh ubuntu@<vm-ip> 'sudo bash provision_oracle.sh'
 ```yaml
 web:
   access_code: "a-long-passcode"        # required for this deployment; quote it, 8+ characters
-  public_domain: my-voice.duckdns.org   # the hostname from step 4
+  public_domain: 203-0-113-7.sslip.io   # the hostname from step 4
 shared:
   models_api_key: some-long-random-string   # recommended
 ```
@@ -735,7 +735,7 @@ Otherwise it:
 4. runs a TTS → ASR round trip inside the compose network;
 5. tries `https://<public_domain>/api/health`.
 
-The first build on the VM compiles some packages and can take up to 30 minutes. If the final HTTPS check fails, the stack is still running, but the script exits with an error that lists the likely causes: DNS, the VCN 443 rule, or the certificate (see [Troubleshooting](#troubleshooting)). Fix the cause and re-run it.
+The first build on the VM compiles some packages and can take up to 30 minutes. If the final HTTPS check fails, the stack is still running, but the script exits with an error that lists the likely causes: DNS, the security group's 80/443 rules (the script calls them the VCN security list, Oracle's term), or the certificate (see [Troubleshooting](#troubleshooting)). Fix the cause and re-run it.
 
 **8. Measure.** Run the benchmark on the VM and apply the decision rule from [Latency](#latency):
 ```bash
@@ -744,23 +744,20 @@ ssh ubuntu@<vm-ip> 'cd /srv/nepali_voice && docker compose -f docker/compose.ora
 
 **9. Stop the worker on your PC.** While a local `python -m agent dev|start` is running, some calls will go to your PC instead of the VM.
 
-**10. Use it.** Open `https://<public_domain>` on your phone or any browser, enter the access code, and call. For phone calls, the LiveKit number and dispatch rule from [Phone calls from Nepal](#phone-calls-from-nepal) need no change: the VM's worker joins those rooms like any other.
+**10. Use it.** Open `https://<public_domain>` on your phone or any browser, enter the access code, and call. For phone calls, the LiveKit number and dispatch rule from [Phone calls from Nepal](#phone-calls-from-nepal) need no change: the VM's worker joins those rooms like any other. It can only do that while the VM is running, so with auto-stop on, open the wake page before calling the number.
 
 **Day to day** (on the VM, in `/srv/nepali_voice`, with `C="docker compose -f docker/compose.oracle.yml"`):
-- **Update:** change things on your PC and re-run `scripts/deploy_oracle.sh ubuntu@<vm-ip>`. It only rebuilds what changed. A changed `application.yml` recreates the containers, which reloads the models.
+- **Update:** start the VM if it is stopped, change things on your PC and re-run `scripts/deploy_oracle.sh ubuntu@<vm-ip>`. It only rebuilds what changed. A changed `application.yml` recreates the containers, which reloads the models.
 - **Logs:** `$C logs -f --tail=100 agent` (or `models`, `web`, `caddy`). Logs are rotated at 3 × 10 MB per container.
 - **Status / restart:** `$C ps`, `$C restart agent`. Stop everything with `$C down`. Reboots need no action.
-- **Keep it loaded:** Oracle can reclaim an Always Free VM that stays under 20 % CPU, network *and* memory use for 7 days. The loaded models keep memory above that.
 
 **How the pieces work (read this before changing the scripts or compose file):**
-- **Firewall.** Oracle's Ubuntu images end the iptables `INPUT` chain with a `REJECT` rule, so ports 80/443 need `ACCEPT` rules placed *before* it, and also ingress rules in the VCN security list (step 3). `provision_oracle.sh` inserts them into `/etc/iptables/rules.v4` directly and disables iptables-persistent's autosave. It does not call `netfilter-persistent save`, because that would also persist Docker's own chains.
+- **Firewall.** On AWS the security group (step 3) is the firewall that matters. Some images, such as Oracle's Ubuntu, also end the iptables `INPUT` chain with a `REJECT` rule, so ports 80/443 need `ACCEPT` rules placed *before* it. When that rule exists, `provision_oracle.sh` inserts them into `/etc/iptables/rules.v4` directly and disables iptables-persistent's autosave. It does not call `netfilter-persistent save`, because that would also persist Docker's own chains.
 - **Caddy site address.** `docker/Caddyfile` defines the shared site config as a `nepali_voice` snippet and imports `/etc/caddy/site.caddy`. On the VM, `deploy_oracle.sh` renders that file from `web.public_domain` into `docker/caddy-site.caddy`, which is git-ignored and excluded from rsync. The script rewrites the file in place (same inode) so the running container's bind mount sees the change, and reloads Caddy only when the content changed. To change the domain, edit `application.yml` and re-deploy; don't hard-code the domain in the Caddyfile.
 - **Caddy security policy.** The CSP only allows same-origin scripts, jsDelivr and Google Fonts, with no inline `<script>`/`<style>` (see [Call page look](#call-page-look)).
 - **CPU weights, not caps.** LiveKit's worker measures its load against its cgroup's `cpu.max`. With a `cpus:` quota it hits its 0.7 `load_threshold` early and refuses calls. `compose.oracle.yml` therefore uses `cpu_shares` (agent 2048, models 512), so the agent wins under contention.
 
 ### On-demand on AWS EC2 (wake page + auto-stop)
-
-The same stack runs on an AWS EC2 VM (Free plan credit; `m7i-flex.large`, 2 vCPU / 8 GB, Ubuntu 24.04 x86, 30 GB gp3, an Elastic IP, and a security group allowing SSH from your IP plus HTTP/HTTPS). Set it up with the steps above: `provision_oracle.sh` and `deploy_oracle.sh` work unchanged on amd64, and the security group takes the place of the VCN rules. Use `<elastic-ip-with-dashes>.sslip.io` as `web.public_domain`.
 
 EC2 bills by the hour, so the VM only runs while it is used:
 
@@ -769,12 +766,22 @@ EC2 bills by the hour, so the VM only runs while it is used:
 
 Setup, once:
 
-1. Deploy the stack with `scripts/deploy_oracle.sh <host>`.
+1. Deploy the stack (steps 1–7 above).
 2. Turn on auto-stop: `ssh <host> 'sudo bash /srv/nepali_voice/scripts/install_autostop.sh'` (optional argument: idle minutes).
 3. In the AWS console, open **CloudShell** in the VM's region, upload `scripts/deploy_wake.sh` and `wake/lambda_function.py` (Actions → Upload file), and run `bash deploy_wake.sh <instance-id> https://<public_domain>`. It asks for the access code (stored only as a SHA-256 hash), creates an IAM role allowed to start only that instance, and prints the wake page URL. Re-run it to update the code or the access code.
 4. Bookmark the wake page URL and use it instead of the call page's address.
 
 Turn auto-stop off with `sudo systemctl disable --now nepali-voice-idle.timer`; watch it with `journalctl -u nepali-voice-idle -f`. A stopped VM still pays for its disk and Elastic IP (a few dollars a month).
+
+### Alternative: Oracle Cloud Always Free (untested)
+
+The same scripts were written to also run on a free Oracle Ampere A1 VM (arm64, 2 OCPU / 12 GB, Ubuntu 24.04), but **this has never been tried on a real Oracle VM**. Oracle requires a credit card and refuses prepaid, virtual and PIN-debit cards. The differences from the AWS steps:
+
+- Open TCP 80/443 in the VCN's security list instead of a security group.
+- The wake page and auto-stop are not needed: the VM is free to leave on.
+- The first arm64 build compiles some packages and is slow.
+
+Background is in [`docs/research/deployment.md`](docs/research/deployment.md).
 
 ## Troubleshooting
 
@@ -801,11 +808,10 @@ Turn auto-stop off with `sudo systemctl disable --now nepali-voice-idle.timer`; 
 | Echo, or the agent hears itself (console mode) | Use headphones. |
 | Phone call does not reach the agent | The dispatch rule isn't attached to the number, no worker is running, the 50 free minutes are used up, or `livekit.url` points at another project. |
 | Some calls hit the PC instead of the VM | A local `agent dev/start` is still registered. Stop it. |
-| Oracle: "Out of host capacity" | Try another availability domain or time of day, or upgrade to Pay As You Go (Always Free stays free). |
-| Deploy: "cannot ssh to …" | Wrong IP, user (`ubuntu`) or SSH key. Test `ssh ubuntu@<vm-ip>` yourself. |
+| Deploy: "cannot ssh to …" | The VM is stopped (open the wake page), your IP changed and the security group still allows the old one, or the IP, user (`ubuntu`) or SSH key is wrong. Test `ssh ubuntu@<vm-ip>` yourself. |
 | Deploy: "/srv/nepali_voice is missing or not writable" | Run `provision_oracle.sh` on the VM first (step 5). |
-| Deploy: "the stack is running on the VM, but https://… did not answer" | DNS doesn't point at the VM yet, TCP 80/443 is missing in the VCN security list, or the certificate isn't issued yet. Check `$C logs caddy`, fix it and re-run. |
-| Deploy aborts with `models` unhealthy on the first run | The first model load on ARM took longer than the 15-minute start period. Check `$C logs models`, then re-run `deploy_oracle.sh`. |
+| Deploy: "the stack is running on the VM, but https://… did not answer" | DNS doesn't point at the VM yet, TCP 80/443 is missing in the security group, or the certificate isn't issued yet. Check `$C logs caddy`, fix it and re-run. |
+| Deploy aborts with `models` unhealthy on the first run | The first model load took longer than the 15-minute start period. Check `$C logs models`, then re-run `deploy_oracle.sh`. |
 | NeMo import errors after changing dependencies | Keep the constraints in `pyproject.toml` (`numpy<2`, `huggingface-hub==0.23.2`, `transformers<4.45`, `lightning<2.6`, `pyarrow<21`, torch 2.11). |
 
 ## Known limitations
@@ -831,7 +837,7 @@ Turn auto-stop off with `sudo systemctl disable --now nepali-voice-idle.timer`; 
 ## Roadmap
 
 - [ ] Fix the remaining QA findings above (`web/` hardening, `bench_models.py`).
-- [ ] First deploy to Oracle Cloud, and measure CPU latency on Ampere cores.
+- [x] Deploy without a PC (AWS EC2, on demand) and measure CPU latency there.
 - [ ] Test Nepali SIM forwarding to the LiveKit number.
 - [ ] Shorter first TTS chunk (split at `,` `।` `?`) to cut 0.5–1 s of latency on CPU.
 - [ ] Optional GPU model server on Modal ($30/month free credits, scale to zero) with wake-up pings.
@@ -858,7 +864,7 @@ Turn auto-stop off with `sudo systemctl disable --now nepali-voice-idle.timer`; 
 |---|---|---|
 | LiveKit Cloud (Build plan) | 5,000 WebRTC participant-minutes, 1 US number with **50 inbound minutes**, 1,000 third-party SIP minutes | Hard caps on the free plan. |
 | Groq | Free tier, rate limited | A busy line needs a paid plan. |
-| Oracle Cloud Always Free | 2 OCPU / 12 GB ARM VM, 10 TB egress | $0. Needs a credit card for verification. |
+| AWS EC2 (`m7i-flex.large`) | Free plan credits for new accounts ($100–200, up to 6 months) | Roughly $77/month if left on 24/7; auto-stop cuts that to the hours used plus a few dollars for the disk and Elastic IP. |
 | Nepali SIM forwarding | none | About Rs 2.5/min (Ncell) to the US number, paid by the SIM owner. |
 | Modal (optional GPU) | $30/month credits (~45 T4-hours) | Only if you add the GPU upgrade. |
 
@@ -867,7 +873,7 @@ Calls are capped at `agent.max_call_duration_s`, and a public page needs `web.ac
 ## Research notes
 
 - [`docs/research/telephony.md`](docs/research/telephony.md): every provider checked for +977 numbers, the SIM-forwarding plan, LiveKit SIP trunk and dispatch JSON, and legal risks in Nepal.
-- [`docs/research/deployment.md`](docs/research/deployment.md): free hosting options compared, CPU benchmarks, arm64 compatibility, and the Oracle and Modal architectures.
+- [`docs/research/deployment.md`](docs/research/deployment.md): free hosting options compared, CPU benchmarks, arm64 compatibility, and the Oracle and Modal architectures (written before the move to AWS).
 
 ## License
 
