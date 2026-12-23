@@ -866,4 +866,3 @@ Calls are capped at `agent.max_call_duration_s`, and a public page needs `web.ac
 
 ## License
 
-Add your license here (for example MIT or Apache-2.0). Check the licenses of the datasets and base models behind the ASR (AI4Bharat IndicConformer) and TTS (Matcha-TTS, HiFi-GAN) before any commercial use.
